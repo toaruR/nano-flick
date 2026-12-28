@@ -77,17 +77,33 @@ public struct FlickKey: Sendable, Equatable {
     }
 }
 
-public enum ShiftMode: Sendable, Equatable {
-    case off, oneShot, capsLock
+/// 英字の大文字と小文字。「a/A」を 1 回押すと次の 1 字だけ、素早く 2 回押すとずっと大文字。
+public struct LetterCase: Equatable, Sendable {
+    /// あと何字を大文字にするか。
+    private var remaining = 0
+    private var pressedAt = -Double.infinity
+    static let quickPress = 0.3
 
-    public var isUppercase: Bool { self != .off }
+    public init() {}
 
-    public mutating func tap(isDoubleTap: Bool) {
-        self = isDoubleTap ? .capsLock : (self == .off ? .oneShot : .off)
+    public var isUpper: Bool { remaining > 0 }
+    public var isLocked: Bool { remaining == .max }
+
+    public mutating func press(at time: Double) {
+        let isQuick = time - pressedAt <= Self.quickPress
+        pressedAt = time
+        switch remaining {
+        case 0: remaining = 1
+        case 1 where isQuick: remaining = .max
+        default: remaining = 0
+        }
     }
 
-    public mutating func consumeAfterCharacter() {
-        if self == .oneShot { self = .off }
+    /// 1 字を打つ。
+    public mutating func apply(to text: String) -> String {
+        guard isUpper else { return text }
+        if !isLocked { remaining = 0 }
+        return text.uppercased()
     }
 }
 

@@ -190,14 +190,17 @@ public final class Composer {
             insertDirectly(" ")
             return
         }
-        settle()
+        settle(showing: false)
         if let clause {
             guard let chosen, clauseOptions.count > 1 else { return }
             clauses[clause].text = clauseOptions[(chosen + 1) % clauseOptions.count]
             showClauses()
             return
         }
-        guard candidates.count > 1 else { return }
+        guard candidates.count > 1 else {
+            show(shown)
+            return
+        }
         select(((selected ?? 0) + 1) % candidates.count)
     }
 
@@ -234,7 +237,7 @@ public final class Composer {
         }
         guard isComposing, candidates.indices.contains(index) else { return }
         isWaiting = false
-        select(index)
+        shown = candidates[index]
         commit()
     }
 
@@ -281,9 +284,12 @@ public final class Composer {
     }
 
     private func openClauses() -> Bool {
-        settle()
+        settle(showing: false)
         let request = ConversionRequest(id: requestId, context: context, reading: String(reading))
-        guard let opened = editor?.openClauses(request, shown: shown), !opened.isEmpty else { return false }
+        guard let opened = editor?.openClauses(request, shown: shown), !opened.isEmpty else {
+            show(shown)
+            return false
+        }
         clauses = opened
         selected = nil
         return true
@@ -407,23 +413,25 @@ public final class Composer {
         settle()
     }
 
-    /// 変換の結果を待つ。
-    public func settle() {
+    /// 変換の結果を待つ。続けて入力欄を書き換えるなら、showing を false にして 1 回にまとめる。
+    public func settle(showing: Bool = true) {
         guard isWaiting else { return }
-        accept(converter.wait(ConversionRequest(id: requestId, context: context, reading: String(reading))) ?? [])
+        accept(converter.wait(ConversionRequest(id: requestId, context: context, reading: String(reading))) ?? [], showing: showing)
     }
 
-    private func accept(_ results: [String]) {
+    private func accept(_ results: [String], showing: Bool = true) {
         isWaiting = false
         let kana = String(reading)
         var seen = Set<String>()
         candidates = (results + [kana, Kana.katakana(kana)]).filter { !$0.isEmpty && seen.insert($0).inserted }
-        if shown != candidates[0] { show(candidates[0]) }
+        if showing, shown != candidates[0] { show(candidates[0]) } else { shown = candidates[0] }
         onUpdate?()
     }
 
+    /// 確定は insert の 1 回だけで行う。直前に setMarked を呼ぶと、iOS では順番が入れ替わり、
+    /// 確定した語の後ろに同じ語が未確定で残ることがある。
     private func finish(with suffix: String) {
-        settle()
+        settle(showing: false)
         let text = shown + suffix, before = context + text
         reset()
         target.insert(text)

@@ -45,7 +45,7 @@ private final class KeyCapView: UIView {
     private let label = UILabel()
     private let icon = UIImageView()
     private var key: FlickKey?
-    private var shiftMode = ShiftMode.off
+    private var letterCase = LetterCase()
     private var direction: FlickDirection?
     private var isSelected = false
     /// 背景画像があるときのキーの濃さ。
@@ -80,12 +80,12 @@ private final class KeyCapView: UIView {
         return true
     }
 
-    func configure(key: FlickKey, shiftMode: ShiftMode, isSelected: Bool, imageOpacity: Double?) {
-        guard self.key != key || self.shiftMode != shiftMode || self.isSelected != isSelected
+    func configure(key: FlickKey, letterCase: LetterCase, isSelected: Bool, imageOpacity: Double?) {
+        guard self.key != key || self.letterCase != letterCase || self.isSelected != isSelected
             || self.imageOpacity != imageOpacity else { return }
         self.imageOpacity = imageOpacity
         self.key = key
-        self.shiftMode = shiftMode
+        self.letterCase = letterCase
         self.isSelected = isSelected
         accessibilityLabel = key.name
         refresh()
@@ -140,8 +140,8 @@ private final class KeyCapView: UIView {
         case .moveCursor(let steps): steps < 0 ? "arrow.left" : "arrow.right"
         case .nextKeyboard: "globe"
         case .dismiss: "keyboard.chevron.compact.down"
-        case .shift where shiftMode == .oneShot: "shift.fill"
-        case .shift where shiftMode == .capsLock: "capslock.fill"
+        case .shift where letterCase.isLocked: "capslock.fill"
+        case .shift where letterCase.isUpper: "shift.fill"
         default: nil
         }
     }
@@ -165,7 +165,7 @@ private final class KeyCapView: UIView {
             let flicked = direction.flatMap { $0 == .center ? nil : $0 }
             // 弾いている間は入力される文字を見せる。割り当てのない方向なら空にして、何も入らないと分かるようにする
             var text = flicked.map(key.preview) ?? key.label
-            if shiftMode.isUppercase, isCharacter { text = text.uppercased() }
+            if letterCase.isUpper, isCharacter { text = text.uppercased() }
             label.text = text
             label.font = .systemFont(ofSize: flicked != nil ? 28 : text.count == 1 ? 24 : 16)
             label.textColor = foreground
@@ -175,7 +175,7 @@ private final class KeyCapView: UIView {
         if isCommit {
             fill = UIColor.tintColor.withAlphaComponent(direction != nil ? 0.65 : 0.88)
         } else {
-            let isPressed = direction != nil || key.action == .shift && shiftMode != .off
+            let isPressed = direction != nil || key.action == .shift && letterCase.isUpper
             if let imageOpacity {
                 fill = UIColor(BoardImageTone.key(isPressed ? .pressed : isCharacter ? .character : .function,
                                                   dark: traitCollection.userInterfaceStyle == .dark, opacity: imageOpacity))
@@ -218,7 +218,7 @@ private final class BoardHandlesView: UIView {
         }
         middle.lineDashPattern = [4, 4]
         circles.strokeColor = UIColor.white.cgColor
-        updateColors()
+        recolor()
     }
 
     @available(*, unavailable)
@@ -248,10 +248,10 @@ private final class BoardHandlesView: UIView {
 
     override func tintColorDidChange() {
         super.tintColorDidChange()
-        updateColors()
+        recolor()
     }
 
-    private func updateColors() {
+    private func recolor() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let tint = tintColor.resolvedColor(with: traitCollection).cgColor
@@ -296,7 +296,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
 
     var onAction: ((KeyAction) -> Void)?
     /// 「変換」を押したまま左右に動かした (右が正)。
-    var onSpaceSlide: ((Int) -> Void)?
+    var onSlide: ((Int) -> Void)?
     var onSelect: ((String?) -> Void)?
     var onEditBegan: (() -> Void)?
     var onEditChanged: ((BoardShape) -> Void)?
@@ -349,7 +349,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func apply(keys: [FlickKey], shape: BoardShape, shiftMode: ShiftMode, editTarget: BoardEditTarget?, selectedSlot: String?, imageOpacity: Double?) {
+    func apply(keys: [FlickKey], shape: BoardShape, letterCase: LetterCase, editTarget: BoardEditTarget?, selectedSlot: String?, imageOpacity: Double?) {
         if self.editTarget != editTarget {
             cancelTouches()
             self.editTarget = editTarget
@@ -368,7 +368,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
                 return cap
             }()
             cap.onActivate = { [weak self] in self?.onAction?(key.action) }
-            cap.configure(key: key, shiftMode: shiftMode, isSelected: key.slot == selectedSlot,
+            cap.configure(key: key, letterCase: letterCase, isSelected: key.slot == selectedSlot,
                           imageOpacity: imageOpacity)
         }
         setNeedsLayout()
@@ -467,7 +467,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         switch key.action {
         case .delete, .moveCursor:
             onAction?(key.action)
-            schedule(press, after: 0.4) { [weak self, weak press] in
+            schedule(press, after: 0.45) { [weak self, weak press] in
                 guard let self, let press else { return }
                 self.repeatAction(press, count: 0)
             }
@@ -507,7 +507,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
 
     private func repeatAction(_ press: Press, count: Int) {
         onAction?(press.key.action)
-        schedule(press, after: count < 20 ? 0.075 : 0.035) { [weak self, weak press] in
+        schedule(press, after: count < 12 ? 0.09 : 0.045) { [weak self, weak press] in
             guard let self, let press else { return }
             self.repeatAction(press, count: count + 1)
         }
@@ -530,7 +530,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         let steps = Int((x - press.slide!) / step)
         guard steps != 0 else { return }
         press.slide! += CGFloat(steps) * step
-        onSpaceSlide?(steps)
+        onSlide?(steps)
     }
 
     // MARK: - 位置の調整

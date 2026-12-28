@@ -14,8 +14,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private let adjustBar = AdjustBar()
     private let background = BackgroundView()
     private var layout = LayoutId.kana
-    private var shift = ShiftMode.off
-    private var lastShiftTap = TimeInterval(0)
+    private var letterCase = LetterCase()
 
     // 盤面の調整。形は縦と横で別に、キーボード自身の領域に保存する
     private var isLandscape = false
@@ -43,7 +42,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         super.viewDidLoad()
         for part in [background, bar, adjustBar, board] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0) }
-        board.onSpaceSlide = { [weak self] steps in
+        board.onSlide = { [weak self] steps in
             self?.composer.moveClause(by: steps)
             self?.refresh()
         }
@@ -154,7 +153,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         default: "改行"
         }
         board.apply(keys: Layouts.keys(layout, needsGlobe: needsInputModeSwitchKey, isComposing: composer.isComposing, enterLabel: enter),
-                    shape: shape, shiftMode: shift, editTarget: adjusting, selectedSlot: selectedSlot, imageOpacity: background.keyOpacity)
+                    shape: shape, letterCase: letterCase, editTarget: adjusting, selectedSlot: selectedSlot, imageOpacity: background.keyOpacity)
         bar.isHidden = adjusting != nil
         adjustBar.isHidden = adjusting == nil
         if let adjusting {
@@ -174,21 +173,16 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private func perform(_ action: KeyAction) {
         switch action {
         case .kana(let c): composer.type(c)
-        case .text(let text): 
-            composer.insertDirectly(shift.isUppercase ? text.uppercased() : text)
-            shift.consumeAfterCharacter()
+        case .text(let text):  composer.insertDirectly(letterCase.apply(to: text))
         case .modifyKana: composer.modifyLast()
-        case .shift:
-            let now = ProcessInfo.processInfo.systemUptime
-            shift.tap(isDoubleTap: shift != .off && now - lastShiftTap < 0.35)
-            lastShiftTap = now
+        case .shift: letterCase.press(at: ProcessInfo.processInfo.systemUptime)
         case .moveCursor(let step): composer.moveCursor(by: step)
         case .delete: composer.delete()
         case .space: composer.space()
         case .enter: composer.enter()
         case .switchLayout(let next):
             layout = next
-            shift = .off
+            letterCase = LetterCase()
         case .nextKeyboard:
             composer.commit()
             advanceToNextInputMode()

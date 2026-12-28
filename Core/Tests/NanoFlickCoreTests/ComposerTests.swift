@@ -321,6 +321,37 @@ final class ComposerTests {
         #expect(field.marked == "にほん")
     }
 
+    /// iOS では、同じ処理の中で setMarked に続けて insert すると、順番が入れ替わって同じ語が 2 回出る。
+    @Test func committingWritesTheFieldOnce() {
+        let composer = makeComposer()
+        type("にほん", composer, answer: false)
+        var count = field.log.count
+        composer.enter() // 変換を待っている間の確定
+        #expect(field.log.count == count + 1)
+        #expect(field.text == "日本" && field.marked.isEmpty)
+
+        type("にほん", composer)
+        count = field.log.count
+        composer.choose(1) // 候補をタップ
+        #expect(field.log.count == count + 1)
+        #expect(field.marked.isEmpty && !composer.isComposing)
+
+        type("にほん", composer, answer: false)
+        count = field.log.count
+        composer.insertDirectly("！")
+        #expect(field.log.count == count + 1)
+        #expect(field.text.hasSuffix("日本！"))
+
+        for start in [{ composer.space() }, { composer.moveCursor(by: -1) }, { composer.moveClause(by: 1) }] {
+            type("にほん", composer, answer: false)
+            count = field.log.count
+            start()
+            #expect(field.log.count == count + 1)
+            composer.enter()
+            composer.commit()
+        }
+    }
+
     @Test func clearedFieldForgetsTheComposition() {
         let composer = makeComposer()
         type("にほん", composer)
@@ -375,6 +406,23 @@ struct LayoutTests {
                 #expect(cells.count == 40)
             }
         }
+    }
+
+    @Test func letterCase() {
+        var c = LetterCase()
+        #expect(c.apply(to: "a") == "a")
+        c.press(at: 1)
+        #expect(c.apply(to: "a") == "A")
+        #expect(c.apply(to: "a") == "a")
+        c.press(at: 2)
+        c.press(at: 3) // ゆっくり 2 回なら戻る
+        #expect(!c.isUpper)
+        c.press(at: 10)
+        c.press(at: 10.2)
+        #expect(c.isLocked)
+        #expect(c.apply(to: "a") + c.apply(to: "b") == "AB")
+        c.press(at: 10.3)
+        #expect(c.apply(to: "a") == "a")
     }
 
     @Test func everyKanaCanBeTyped() {
