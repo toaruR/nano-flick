@@ -78,6 +78,8 @@ public final class Composer {
     static let settleTime = 0.3
     /// 手が止まってから、未確定の印を外すまでの秒数。
     static let releaseTime = 0.4
+    /// 印を外したあと、空白を入れるまでと、消すまでの秒数。
+    static let cleanTime = 0.05
 
     public private(set) var reading: [Character] = []
     public private(set) var candidates: [String] = []
@@ -146,17 +148,26 @@ public final class Composer {
     private var loose: String?
     /// `loose` が欄にあると確かめたときの、カーソルより前の文。変わったらカーソルが動いている。
     private var looseContext: String?
+    /// 印の名残を消している途中。
+    private var isCleaning = false
+    /// 名残を消すための空白が、`loose` のすぐ後ろにある。
+    private var hasPad = false
+    private let after: (Double, @escaping @MainActor () -> Void) -> Void
     /// この欄からは、置いた文字を読み取れない。
     private var cannotRelease = false
 
     public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil, lookup: LookupDictionary? = nil,
-                memory: ConversionMemory? = nil, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+                memory: ConversionMemory? = nil, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
+                after: @escaping (Double, @escaping @MainActor () -> Void) -> Void = { delay, work in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
+                }) {
         self.target = target
         self.converter = converter
         self.editor = editor
         self.lookup = lookup
         self.memory = memory
         self.now = now
+        self.after = after
     }
 
     // MARK: - キー
@@ -557,10 +568,42 @@ public final class Composer {
         target.unmark()
         loose = shown
         lastEdit = now()
+        clean()
+    }
+
+    /// 印を外しただけだと、アプリが欄を空にしても文字が残る (送信したあとなど)。別の瞬間に普通の文字を書き換えると直る。
+    /// 終わりの字を消して戻すと、その間に送信されたときに字が欠けるので、空白を入れて消す。
+    private func clean() {
+        isCleaning = true
+        let id = requestId
+        after(Self.cleanTime) { [weak self] in
+            guard let self, isCleaning, requestId == id, !dropIfLost() else { return }
+            target.insert(" ")
+            hasPad = true
+            lastEdit = now()
+            after(Self.cleanTime) { [weak self] in
+                guard let self, isCleaning, requestId == id, !dropIfLost() else { return }
+                removePad()
+                isCleaning = false
+                lastEdit = now()
+            }
+        }
+    }
+
+    private func removePad() {
+        if hasPad { target.deleteBackward() }
+        hasPad = false
     }
 
     /// 置いた文字からカーソルが動いていたら、そのまま確定したとみなす。
     private func dropIfMoved() -> Bool {
+        if isCleaning {
+            // 空白の分だけ文脈が変わるので、空になったかどうかだけを見る
+            guard !target.hasText else { return false }
+            hasPad = false
+            abandon()
+            return true
+        }
         let before = target.textBefore
         if let looseContext {
             if before == looseContext { return false }
@@ -578,9 +621,11 @@ public final class Composer {
 
     /// 置いた文字を消す。同じ処理の中で続けて入れても、iOS は順番どおりに扱う。
     private func takeBack() {
+        removePad()
         for _ in loose ?? "" { target.deleteBackward() }
         loose = nil
         looseContext = nil
+        isCleaning = false
     }
 
     private enum Place { case withMarked, withoutMarked, elsewhere }
@@ -603,8 +648,10 @@ public final class Composer {
         guard isComposing else { return }
         learn()
         let wasLoose = loose != nil
+        removePad()
         reset()
-        if !wasLoose { target.unmark() }
+        // 送信で空になったときは、欄に未確定が残っているかもしれないので、必ず終わらせる
+        if !wasLoose || !target.hasText { target.unmark() }
         onUpdate?()
     }
 
@@ -799,6 +846,7 @@ public final class Composer {
         isWaiting = false
         (wasPresent, includesMarked, hadText) = (false, false, false)
         (loose, looseContext) = (nil, nil)
+        (isCleaning, hasPad) = (false, false)
         requestId += 1
     }
 }

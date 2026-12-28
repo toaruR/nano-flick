@@ -85,8 +85,11 @@ final class ComposerTests {
                  converter: .init(start: { [unowned self] in requests.append($0) },
                                   wait: { [unowned self] in isReady ? convert($0.reading) : nil }),
                  editor: isReady ? editor : nil, lookup: lookup, memory: memory,
-                 now: { [unowned self] in clock })
+                 now: { [unowned self] in clock }, after: { [unowned self] in waiting.append($1) })
     }
+    /// 少しあとで行うこと。
+    private var waiting: [@MainActor () -> Void] = []
+    private func runNext() { if !waiting.isEmpty { waiting.removeFirst()() } }
 
     private func type(_ text: String, _ composer: Composer, answer: Bool = true) {
         for c in text {
@@ -534,8 +537,56 @@ final class ComposerTests {
         clock += 1
         composer.dropIfLost()
         composer.releaseMark()
+        runNext()
+        runNext()
         clock += 0.1
         composer.dropIfLost()
+    }
+
+    /// 印を外したあと、別々の瞬間に空白を入れて消す。
+    @Test func releasedTextIsRewrittenInSeparateSteps() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        field.log = []
+        composer.releaseMark()
+        #expect(field.log == ["unmark"])
+        runNext()
+        #expect(field.text == "日本 ")
+        composer.dropIfLost()
+        #expect(composer.isComposing)
+        runNext()
+        #expect(field.log == ["unmark", "insert  ", "delete"] && field.text == "日本" && composer.isComposing)
+    }
+
+    @Test(arguments: [0, 1]) func keysDuringTheRewriteLeaveNothingBehind(steps: Int) {
+        for finish in [{ (c: Composer) in c.type("ん") }, { $0.enter() }, { $0.delete() }, { $0.abandon() }] {
+            field = FakeField()
+            field.text = "前"
+            waiting = []
+            let composer = makeComposer()
+            type("にほ", composer)
+            clock += 1
+            composer.releaseMark()
+            for _ in 0..<steps { runNext() }
+            finish(composer)
+            let (text, marked) = (field.text, field.marked)
+            #expect(!text.contains(" ") && (text + marked).hasPrefix("前") && (text + marked).count > 1)
+            while !waiting.isEmpty { runNext() } // 遅れて来た分は何もしない
+            #expect(field.text == text && field.marked == marked)
+        }
+    }
+
+    @Test(arguments: [0, 1]) func sendingDuringTheRewriteLeavesTheFieldEmpty(steps: Int) {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        composer.releaseMark()
+        for _ in 0..<steps { runNext() }
+        field.text = ""
+        while !waiting.isEmpty { runNext() }
+        #expect(field.text == "" && !composer.isComposing)
+        #expect(field.log.last == "unmark")
     }
 
     @Test(arguments: [false, true]) func tappingTheCompositionCommitsItThere(hidesMarked: Bool) {

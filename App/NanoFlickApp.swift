@@ -10,6 +10,12 @@ struct NanoFlickApp: App {
 }
 
 struct ContentView: View {
+    /// 「0.0.12 (12)」の形。project.yml で決めた版とビルド番号。
+    private static let version: String = {
+        func value(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "?" }
+        return "\(value("CFBundleShortVersionString")) (\(value("CFBundleVersion")))"
+    }()
+
     @State private var text = ""
     @StateObject private var image = BoardImageSettings()
     @FocusState private var isTyping: Bool
@@ -32,6 +38,7 @@ struct ContentView: View {
                 KeyboardSettingsSection()
                 Section {
                     NavigationLink("ライセンス") { LicensesView() }
+                    LabeledContent("バージョン", value: Self.version).textSelection(.enabled)
                 }
             }
             .navigationTitle("テナリフリック")
