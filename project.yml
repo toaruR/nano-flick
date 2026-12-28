@@ -8,8 +8,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "0.0.4"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.0.5"
+    CURRENT_PROJECT_VERSION: "5"
 packages:
   Core:
     path: Core
@@ -19,6 +19,8 @@ targets:
   NanoFlick:
     type: application
     platform: iOS
+    scheme:
+      testTargets: [UITests]
     sources:
       - path: App
         excludes: [Licenses]
@@ -59,3 +61,13 @@ targets:
         product: NanoFlickCore
       - package: Engine
         product: NanoEngine
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.nanoflick.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: NanoFlick

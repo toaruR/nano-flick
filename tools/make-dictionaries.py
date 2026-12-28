@@ -191,6 +191,15 @@ def cldr():
     write_lookup("countries", [(name, f"{names[code]};{flag(code)}") for code, name in japanese.items() if code in names])
 
 
+def kaomoji():
+    rows, everything = [], []
+    for line in (SRC / "emoticon.tsv").read_text("utf-8").splitlines()[1:]:
+        face, keys = line.split("\t")[:2]
+        everything.append(face)
+        rows += [(key, face) for key in keys.split()]
+    write_lookup("kaomoji", rows + [(key, face) for key in ("かお", "かおもじ") for face in everything])
+
+
 # --- 分野の語
 
 
@@ -251,6 +260,8 @@ if have("scowl"):
     english()
 if have("cldr-ann-ja.xml", "cldr-annd-ja.xml", "cldr-ja.xml", "cldr-en.xml"):
     cldr()
+if have("emoticon.tsv"):
+    kaomoji()
 if have("laws-0.json"):
     laws()
 if have("IDiME.tsv"):

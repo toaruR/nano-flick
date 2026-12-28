@@ -8,7 +8,9 @@ import Testing
 final class FakeField: TextTarget {
     var text = "", marked = "", log: [String] = []
     var caret = 0
-    var textBefore: String { text + String(decoding: marked.utf16.prefix(caret), as: UTF16.self) }
+    /// 未確定を文脈に含めない入力欄。
+    var hidesMarked = false
+    var textBefore: String { hidesMarked ? text : text + String(decoding: marked.utf16.prefix(caret), as: UTF16.self) }
     func setMarked(_ text: String, caret: Int) {
         marked = text
         self.caret = caret
@@ -354,16 +356,43 @@ final class ComposerTests {
         }
     }
 
+    /// 打ってすぐ送信され、欄が空になった。次の入力で、送った文字を戻さない。
+    @Test func quickSendIsNoticed() {
+        let composer = makeComposer()
+        type("にほ", composer)
+        composer.dropIfLost() // 欄が変わったという知らせ。最後の編集の直後
+        type("ん", composer)
+        field.marked = ""
+        field.caret = 0
+        clock = 1
+        field.log = []
+        composer.type("に")
+        #expect(field.log == ["unmark", "mark に"])
+        #expect(composer.reading == ["に"])
+    }
+
+    @Test func enteringAFieldEndsWhatWasLeft() {
+        let composer = makeComposer()
+        composer.enterField()
+        #expect(field.log == ["unmark"])
+        type("にほん", composer)
+        composer.enterField()
+        #expect(!composer.isComposing && field.text == "日本")
+    }
+
     @Test func dictionariesAddCandidatesAfterTheConversion() {
         lookup = makeLookup()
         let composer = makeComposer()
         type("にほん", composer)
-        #expect(Array(composer.candidates.suffix(4)) == ["ニホン", "Japan", "🇯🇵", "🗾"])
+        #expect(Array(composer.candidates.suffix(5)) == ["ニホン", "Japan", "🇯🇵", "🗾", "(^o^)"])
         #expect(composer.meaning == nil) // 選ぶまでは出さない
         composer.choose(composer.candidates.firstIndex(of: "Japan")!)
         #expect(field.text == "Japan")
         type("ごんべんにふるとり", composer)
         #expect(composer.candidates[1] == "誰")
+        composer.commit()
+        type("かおもじ", composer)
+        #expect(composer.candidates == ["<かおもじ>", "(^o^)", ";-)", "かおもじ", "カオモジ"])
     }
 
     @Test func loadingAllKeepsTheSelection() {
@@ -418,8 +447,8 @@ final class ComposerTests {
 
     @Test func fieldThatHidesMarkedTextIsNotMistakenForCleared() {
         let composer = makeComposer()
+        field.hidesMarked = true
         type("にほん", composer)
-        field.marked = ""
         clock = 1
         #expect(!composer.dropIfLost())
         #expect(composer.isComposing)

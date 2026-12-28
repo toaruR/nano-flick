@@ -27,4 +27,5 @@ Dictionaries/ と tools/make-dictionaries.py にあります。
 
 ■ その他
 - SCOWL (english): scowl.txt
+- Mozc の顔文字 (kaomoji): mozc.txt (BSD-3-Clause)
 - Unicode CLDR 47 (emoji、countries): unicode.txt の Unicode License v3

@@ -386,8 +386,15 @@ public final class Composer {
     /// 送信や別の場所へのタップで、入力欄から未確定が消えていたら忘れる。キーを押したときと、未確定の間は定期的に呼ぶ。
     @discardableResult
     public func dropIfLost() -> Bool {
-        guard isComposing, now() - lastEdit > Self.settleTime else { return false }
+        guard isComposing else { return false }
+        let isSettled = now() - lastEdit > Self.settleTime
+        // 打ってすぐ送信されても気づけるように、見えたかどうかは待たずに確かめる
+        guard isSettled || !wasVisible else { return false }
         let before = target.textBefore
+        guard isSettled else {
+            wasVisible = !shownToCaret.isEmpty && before.hasSuffix(shownToCaret)
+            return false
+        }
         // 文脈は文の途中で切れることがあるので、短いほうが長いほうの末尾にあれば見えているとみなす
         let visible = shownToCaret
         if !before.isEmpty, before.hasSuffix(visible) || visible.hasSuffix(before) {
@@ -411,17 +418,19 @@ public final class Composer {
         onUpdate?()
     }
 
-    /// 入力欄が変わった。前に確定した文を手がかりに使わない。
-    public func forgetContext() {
+    /// 入力欄に入った。前の欄の未確定も、欄に残っているかもしれない未確定も持ち込まない。
+    public func enterField() {
+        if isComposing { abandon() } else { target.unmark() }
         setWord("")
         committedContext = nil
     }
 
     // MARK: - 内部
 
-    /// 英訳、国名、絵文字。
+    /// 英訳、国名、絵文字、顔文字。
     private func extras(_ kana: String, _ surfaces: [String]) -> [String] {
-        lookup?.extras(reading: kana, surfaces: surfaces.prefix(3) + [kana, Kana.katakana(kana)]) ?? []
+        (lookup?.extras(reading: kana, surfaces: surfaces.prefix(3) + [kana, Kana.katakana(kana)]) ?? [])
+            + (lookup?.kaomoji(kana) ?? [])
     }
 
     private func setWord(_ text: String) {
@@ -496,11 +505,12 @@ public final class Composer {
         let results = results.filter { !$0.isEmpty && seen.insert($0).inserted }
         converted = results.count
         let first = results + [kana, Kana.katakana(kana)].filter { seen.insert($0).inserted }
+        // 名指しで探している漢字と顔文字は、最初の変換のすぐ後ろに置く
+        let asked = (lookup?.kanji(byRadicals: kana) ?? []) + (kana == "かおもじ" ? lookup?.kaomoji(kana) ?? [] : [])
+        let found = asked.filter { seen.insert($0).inserted }
         candidates = first + extras(kana, results).filter { seen.insert($0).inserted }
-        // 部首で探した漢字は、最初の変換のすぐ後ろに置く
-        let kanji = (lookup?.kanji(byRadicals: kana) ?? []).filter { seen.insert($0).inserted }
-        candidates.insert(contentsOf: kanji, at: 1)
-        if !results.isEmpty { converted += kanji.count }
+        candidates.insert(contentsOf: found, at: 1)
+        if !results.isEmpty { converted += found.count }
         if showing, shown != candidates[0] { show(candidates[0]) } else { shown = candidates[0] }
         onUpdate?()
     }

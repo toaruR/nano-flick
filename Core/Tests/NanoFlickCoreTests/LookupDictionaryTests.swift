@@ -12,6 +12,7 @@ func makeLookup() -> LookupDictionary {
         "translations": ["日本\tにほん\tJapan", "日本\tにっぽん\tNippon", "林檎\tりんご\tapple;apple tree"],
         "countries": ["日本\tJapan;🇯🇵"],
         "emoji": ["りんご\t🍎;🍏", "日本\t🗾"],
+        "kaomoji": ["かおもじ\t(^o^)", "かおもじ\t;-)", "にほん\t(^o^)"],
         "meanings": ["日本\t東アジアの国", "日曜\t週の最初の日"],
         "radicals": ["かける\t欠\t", "き\t木\t", "ごんべん\t言\t*", "ひへん\t日\t*", "ひへん\t火\t*", "ふるとり\t隹\t*"],
         "kanji-parts": ["語\t言五口", "誰\t言隹", "焼\t火十儿", "明\t日月"],

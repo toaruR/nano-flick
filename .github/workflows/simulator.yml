@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: MIT
+# シミュレータの本物の入力欄で、キーボードを操作する。simulator ブランチへの push か、手動で動く。
+name: Simulator
+on:
+  workflow_dispatch:
+  push:
+    branches: [simulator]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          SIM=1 bash build.sh
+          xcodebuild -version; xcrun simctl list runtimes
+          UDID="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print([d["udid"] for r,ds in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in ds if d["name"].startswith("iPhone")][-1])')"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcodebuild -project NanoFlick.xcodeproj -scheme NanoFlick -configuration Release -destination "id=$UDID" \
+            -derivedDataPath build/sim ARCHS=arm64 CODE_SIGN_IDENTITY=- build-for-testing > "$RUNNER_TEMP/build.log" 2>&1 \
+            || { grep -E "error:" "$RUNNER_TEMP/build.log" | sort -u; tail -20 "$RUNNER_TEMP/build.log"; exit 1; }
+      - name: Add the keyboard
+        run: |
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/sim/Build/Products/Release-iphonesimulator/NanoFlick.app
+          xcrun simctl spawn "$UDID" defaults write -g AppleKeyboards -array app.nanoflick.ios.keyboard "en_US@sw=QWERTY;hw=Automatic"
+          xcrun simctl spawn "$UDID" defaults write -g AppleKeyboardsExpanded -int 1
+          xcrun simctl shutdown "$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Operate the keyboard
+        run: |
+          xcodebuild -project NanoFlick.xcodeproj -scheme NanoFlick -configuration Release -destination "id=$UDID" \
+            -derivedDataPath build/sim -parallel-testing-enabled NO -resultBundlePath build/result.xcresult test-without-building
+      - name: Collect
+        if: always()
+        run: xcrun xcresulttool export attachments --path build/result.xcresult --output-path build/report || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator
+          path: build/report
+          retention-days: 7

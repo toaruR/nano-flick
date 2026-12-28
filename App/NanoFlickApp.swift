@@ -25,6 +25,8 @@ struct ContentView: View {
                 }
                 Section("ためし打ち") {
                     TextField("ここに入力", text: $text, axis: .vertical).lineLimit(4...10).focused($isTyping)
+                        .accessibilityIdentifier("try")
+                    Button("文字を消す") { text = "" }
                 }
                 BoardImageSection(settings: image)
                 Section {

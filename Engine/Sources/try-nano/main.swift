@@ -63,7 +63,7 @@ func run() throws {
 
     // 文節
     field.text = ""
-    composer.forgetContext()
+    composer.enterField()
     type("ここではきものをぬいでください")
     composer.moveCursor(by: 1)
     check(composer.clauses.first?.length == 3, "広げる: " + composer.clauses.map(\.text).joined(separator: "|"))
@@ -85,7 +85,7 @@ func run() throws {
     // 辞書
     if dictionaries != nil {
         for (reading, wanted) in [("りんご", "apple"), ("にほん", "🇯🇵"), ("えがお", "😻"), ("にこにこ", "😊"), ("ごんべんにふるとり", "誰"),
-                                  ("さんずいにあお", "清"), ("りなっくす", "Linux"), ("とろえき", "土呂駅"), ("かお", "顔")] {
+                                  ("さんずいにあお", "清"), ("りなっくす", "Linux"), ("とろえき", "土呂駅"), ("かお", "(^o^)"), ("かおもじ", "＼(^o^)／")] {
             type(reading)
             let start = DispatchTime.now()
             composer.loadAll()
@@ -121,7 +121,7 @@ func run() throws {
         var right = 0, times: [Double] = []
         for pair in cases {
             field.text = ""
-            composer.forgetContext()
+            composer.enterField()
             for c in pair[0] {
                 composer.type(c)
                 composer.settle()

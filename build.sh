@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Mac で、署名なしの build/NanoFlick-unsigned.ipa を作る。
+# Mac で、署名なしの build/NanoFlick-unsigned.ipa を作る。SIM=1 なら、シミュレータ用の Xcode プロジェクトまで。
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 ROOT="$PWD"
@@ -66,6 +66,7 @@ if ! command -v rustup >/dev/null; then
   . "$HOME/.cargo/env"
 fi
 TARGET=aarch64-apple-ios
+[[ -n "${SIM:-}" ]] && TARGET=aarch64-apple-ios-sim
 rustup target add "$TARGET"
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
 (cd "$E" && cargo rustc --release --locked -p mitsume-ggml --lib --crate-type staticlib --target "$TARGET")
@@ -87,6 +88,7 @@ cp "$E/target/$TARGET/release/libmitsume_ggml.a" build/lib/
 
 # --- アプリ
 xcodegen generate
+[[ -z "${SIM:-}" ]] || exit 0
 xcodebuild -project NanoFlick.xcodeproj -scheme NanoFlick -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' -derivedDataPath build/dd ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build | tail -60
 APP=build/dd/Build/Products/Release-iphoneos/NanoFlick.app

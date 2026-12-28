@@ -31,6 +31,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var engineState = KeyboardViewController.preparing
     private var height: NSLayoutConstraint?
     private var watch: Timer?
+    private var trace = FieldTrace()
 
     private lazy var composer: Composer = Composer(target: self, converter: .init(
         start: { [weak self] request in
@@ -52,6 +53,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             self?.refresh()
         }
         connectAdjusting()
+        bar.onReport = { [weak self] in
+            guard let self, !self.composer.isComposing else { return }
+            self.textDocumentProxy.insertText(self.trace.report)
+        }
         for list in [bar.list, panel.list] {
             list.onChoose = { [weak self] index in
                 self?.isExpanded = false
@@ -91,6 +96,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         super.viewWillAppear(animated)
         isLandscape = screenIsLandscape
         shape = loadShape()
+        composer.enterField()
         if hasFullAccess { BackgroundView.receive() }
         if engineState != Self.preparing { showBackground() }
         updateHeight()
@@ -240,6 +246,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        trace.add("変化 前", textBefore)
         composer.dropIfLost()
         refresh()
     }
@@ -336,6 +343,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     var textBefore: String { textDocumentProxy.documentContextBeforeInput ?? "" }
 
     func setMarked(_ text: String, caret: Int) {
+        trace.add("未確定", text.isEmpty ? "" : text)
         textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: caret, length: 0))
     }
 
@@ -347,7 +355,23 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset < 0 ? -max(1, count) : max(1, count))
     }
 
-    func insert(_ text: String) { textDocumentProxy.insertText(text) }
-    func deleteBackward() { textDocumentProxy.deleteBackward() }
-    func unmark() { textDocumentProxy.unmarkText() }
+    func insert(_ text: String) {
+        trace.add("確定", text)
+        textDocumentProxy.insertText(text)
+        guard text.count > 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self else { return }
+            self.trace.add(self.textBefore.hasSuffix(text + text) ? "二重 前" : "確認 前", self.textBefore)
+        }
+    }
+
+    func deleteBackward() {
+        trace.add("削除")
+        textDocumentProxy.deleteBackward()
+    }
+
+    func unmark() {
+        trace.add("終了")
+        textDocumentProxy.unmarkText()
+    }
 }

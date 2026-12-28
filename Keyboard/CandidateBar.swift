@@ -8,10 +8,13 @@ final class CandidateBar: UIView {
     var onAdjust: (() -> Void)?
     /// すべての候補の一覧を開く、または閉じる。
     var onExpand: (() -> Void)?
+    /// 状態の表示を 2 回続けてたたいた。
+    var onReport: (() -> Void)?
     let list = CandidateList(isGrid: false)
 
     private let meaning = UILabel()
     private let status = UILabel()
+    private let report = UIButton(type: .custom)
     private let adjust = UIButton(type: .system)
     private let expand = UIButton(type: .system)
 
@@ -26,7 +29,8 @@ final class CandidateBar: UIView {
         adjust.addAction(UIAction { [weak self] _ in self?.onAdjust?() }, for: .touchUpInside)
         expand.tintColor = .secondaryLabel
         expand.addAction(UIAction { [weak self] _ in self?.onExpand?() }, for: .touchUpInside)
-        for part in [list, meaning, status, adjust, expand] { addSubview(part) }
+        report.addAction(UIAction { [weak self] _ in self?.onReport?() }, for: .touchDownRepeat)
+        for part in [list, meaning, status, report, adjust, expand] { addSubview(part) }
     }
 
     @available(*, unavailable)
@@ -38,6 +42,7 @@ final class CandidateBar: UIView {
         list.show(state)
         meaning.text = isEmpty || isExpanded ? nil : text
         status.isHidden = !isEmpty
+        report.isHidden = !isEmpty
         status.text = statusText
         adjust.isHidden = !(isEmpty && canAdjust)
         expand.isHidden = !(state.titles.count > 3 || isExpanded)
@@ -55,6 +60,7 @@ final class CandidateBar: UIView {
         meaning.frame = CGRect(x: 14, y: bounds.height - caption - 1, width: max(0, bounds.width - side - 18), height: caption)
         expand.frame = CGRect(x: bounds.width - 40, y: 0, width: 40, height: bounds.height)
         status.frame = CGRect(x: 12, y: 0, width: max(0, bounds.width - 12 - 52), height: bounds.height)
+        report.frame = status.frame
         adjust.frame = CGRect(x: bounds.width - 48, y: 0, width: 48, height: bounds.height)
     }
 }
