@@ -550,13 +550,52 @@ final class ComposerTests {
         clock += 1
         field.log = []
         composer.releaseMark()
-        #expect(field.log == ["unmark"])
+        #expect(field.log == ["mark 日本", "unmark"])
         runNext()
         #expect(field.text == "日本 ")
         composer.dropIfLost()
         #expect(composer.isComposing)
         runNext()
-        #expect(field.log == ["unmark", "insert  ", "delete"] && field.text == "日本" && composer.isComposing)
+        #expect(field.log == ["mark 日本", "unmark", "insert  ", "delete"] && field.text == "日本" && composer.isComposing)
+    }
+
+    /// iOS 27 は、未確定をたたくと知らせずに表示を消す。
+    @Test func compositionThatVanishedComesBack() {
+        field.hidesMarked = true
+        field.text = "前"
+        let composer = makeComposer()
+        type("にほん", composer)
+        field.marked = ""
+        pause(composer)
+        #expect(field.text == "前日本" && composer.isComposing)
+    }
+
+    @Test func tapDuringTheRewriteDeletesNothing() {
+        field.text = "前の文"
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        composer.releaseMark()
+        runNext()
+        field.tap(2)
+        runNext()
+        #expect(field.text == "前の" && field.after == "文日本 " && !composer.isComposing)
+    }
+
+    /// 送信で空になったあとも、次の未確定は置ける。
+    @Test func releasesAgainAfterSending() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        composer.releaseMark()
+        runNext()
+        runNext()
+        field.text = ""
+        clock += 1
+        #expect(composer.dropIfLost())
+        type("にほん", composer)
+        pause(composer)
+        #expect(field.marked == "" && field.text == "日本" && composer.isComposing)
     }
 
     @Test(arguments: [0, 1]) func keysDuringTheRewriteLeaveNothingBehind(steps: Int) {

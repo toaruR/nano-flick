@@ -565,6 +565,8 @@ public final class Composer {
               now() - lastEdit > Self.releaseTime,
               // 1 回の削除で 1 文字ずつ確実に消せるものだけ
               shown.allSatisfy({ $0.unicodeScalars.count == 1 }) else { return }
+        // もうたたかれて表示が消えていても、出し直すと戻る。消して入れ直すと、前の文字まで消える
+        target.setMarked(shown, caret: shown.utf16.count)
         target.unmark()
         loose = shown
         lastEdit = now()
@@ -578,11 +580,19 @@ public final class Composer {
         let id = requestId
         after(Self.cleanTime) { [weak self] in
             guard let self, isCleaning, requestId == id, !dropIfLost() else { return }
+            let context = target.textBefore
             target.insert(" ")
             hasPad = true
             lastEdit = now()
             after(Self.cleanTime) { [weak self] in
                 guard let self, isCleaning, requestId == id, !dropIfLost() else { return }
+                // カーソルが動いていたら、別の文字を消してしまう。文脈はまだ届いていないこともある
+                let before = target.textBefore
+                guard before == context || before.hasSuffix(" ") else {
+                    hasPad = false
+                    abandon()
+                    return
+                }
                 removePad()
                 isCleaning = false
                 lastEdit = now()
@@ -613,7 +623,8 @@ public final class Composer {
         } else if now() - lastEdit <= Self.settleTime {
             return false
         } else {
-            cannotRelease = true
+            // 空になっただけなら、送信された
+            cannotRelease = target.hasText
         }
         abandon()
         return true
