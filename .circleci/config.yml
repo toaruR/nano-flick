@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MIT
+# push のたびに動く。無料枠を節約するため、ビルドが要らない push のコミットには [skip ci] を付ける。
+version: 2.1
+jobs:
+  ipa:
+    macos:
+      xcode: 16.4.0
+    resource_class: m4pro.medium
+    environment:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - checkout
+      - run:
+          name: Test the input logic
+          command: swift test --package-path Core
+      - run:
+          name: Build .ipa for iPhone
+          command: bash build.sh
+          no_output_timeout: 20m
+      - store_artifacts:
+          path: build/NanoFlick-unsigned.ipa
+          destination: NanoFlick-unsigned.ipa
+workflows:
+  build:
+    jobs:
+      - ipa:
+          filters:
+            branches:
+              only: main

@@ -26,7 +26,7 @@ iPhone 用の 12 キーフリックキーボード。変換には、小さな AI
 
 ## ビルド
 
-Mac で `bash build.sh` を実行すると、署名のない `build/NanoFlick-unsigned.ipa` ができる。モデル（約 177MB）とエンジンは、版を固定して取得する。Codemagic では `codemagic.yaml` を手動で動かす。
+Mac で `bash build.sh` を実行すると、署名のない `build/NanoFlick-unsigned.ipa` ができる。モデル（約 177MB）とエンジンは、版を固定して取得する。CircleCI（`.circleci/config.yml`、push で動く）か Codemagic（`codemagic.yaml`、手動）でも作れる。
 
 ## ライセンス
 
