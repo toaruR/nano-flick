@@ -20,7 +20,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     // 盤面の調整。形は縦と横で別に、キーボード自身の領域に保存する
     private var isLandscape = false
     private var shape = BoardShape()
-    private var editing: BoardEditTarget?
+    private var adjusting: BoardEditTarget?
     private var selectedSlot: String?
     private var undoStack: [BoardShape] = []
     private static let preparing = "変換を準備中"
@@ -154,11 +154,11 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         default: "改行"
         }
         board.apply(keys: Layouts.keys(layout, needsGlobe: needsInputModeSwitchKey, isComposing: composer.isComposing, enterLabel: enter),
-                    shape: shape, shiftMode: shift, editTarget: editing, selectedSlot: selectedSlot, imageOpacity: background.keyOpacity)
-        bar.isHidden = editing != nil
-        adjustBar.isHidden = editing == nil
-        if let editing {
-            adjustBar.show(target: editing, canScale: editing == .board || selectedSlot != nil, canUndo: !undoStack.isEmpty,
+                    shape: shape, shiftMode: shift, editTarget: adjusting, selectedSlot: selectedSlot, imageOpacity: background.keyOpacity)
+        bar.isHidden = adjusting != nil
+        adjustBar.isHidden = adjusting == nil
+        if let adjusting {
+            adjustBar.show(target: adjusting, canScale: adjusting == .board || selectedSlot != nil, canUndo: !undoStack.isEmpty,
                            canReset: resetShape() != shape)
         }
         let memory = NanoEngine.memory
@@ -217,7 +217,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         bar.onAdjust = { [weak self] in
             guard let self else { return }
             self.composer.commit()
-            self.editing = .board
+            self.adjusting = .board
             self.refresh()
         }
         board.onSelect = { [weak self] slot in
@@ -231,14 +231,14 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
         board.onEditEnded = { [weak self] in self?.saveShape() }
         adjustBar.onTarget = { [weak self] target in
-            self?.editing = target
+            self?.adjusting = target
             self?.selectedSlot = nil
             self?.refresh()
         }
         adjustBar.onScale = { [weak self] step in
             guard let self else { return }
             var next = self.shape
-            if self.editing == .board {
+            if self.adjusting == .board {
                 next.setHeightScale(next.heightScale + step * 0.05)
             } else if let slot = self.selectedSlot {
                 var key = next.adjustment(for: slot)
@@ -264,7 +264,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     /// 「初期化」のあとの形。全体なら変形と高さ、ボタンなら選んだもの (なければすべて) を元に戻す。
     private func resetShape() -> BoardShape {
         var next = shape
-        if editing == .board { next.resetBoard() } else if let selectedSlot { next.resetKey(selectedSlot) } else { next.resetAllKeys() }
+        if adjusting == .board { next.resetBoard() } else if let selectedSlot { next.resetKey(selectedSlot) } else { next.resetAllKeys() }
         return next
     }
 
@@ -287,7 +287,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     private func stopAdjusting() {
-        editing = nil
+        adjusting = nil
         selectedSlot = nil
         undoStack = []
     }
