@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# 無料枠を使い切らないように、手動でだけ動かす。
+workflows:
+  nano-flick:
+    name: NanoFlick
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: 16.4
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+    scripts:
+      - name: Test the input logic
+        script: swift test --package-path Core
+      - name: Build .ipa for iPhone
+        script: bash build.sh
+    artifacts:
+      - build/NanoFlick-unsigned.ipa

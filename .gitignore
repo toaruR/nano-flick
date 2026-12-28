@@ -1,0 +1,5 @@
+build/
+model/
+.build/
+*.xcodeproj
+.DS_Store

@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT
+
+import Foundation
+
+public enum LayoutId: String, Sendable, CaseIterable {
+    case kana, abc, number
+}
+
+public enum KeyAction: Sendable, Equatable {
+    /// 変換の対象になる 1 文字。
+    case kana(Character)
+    /// そのまま入れる文字。
+    case text(String)
+    /// 直前のかなを濁点、半濁点、小書きに順送りする。
+    case modifyKana
+    case shift
+    case delete
+    case space
+    case enter
+    case switchLayout(LayoutId)
+    case nextKeyboard
+    case dismiss
+}
+
+public enum FlickDirection: Sendable, CaseIterable {
+    case center, left, up, right, down
+
+    /// これより短い動きはタップとみなす (pt)。
+    public static let threshold = 16.0
+
+    public init(dx: Double, dy: Double) {
+        if hypot(dx, dy) < Self.threshold {
+            self = .center
+        } else if abs(dx) >= abs(dy) {
+            self = dx < 0 ? .left : .right
+        } else {
+            self = dy < 0 ? .up : .down
+        }
+    }
+}
+
+public struct FlickKey: Sendable, Equatable {
+    /// 盤面での場所。配列を切り替えても同じ場所なら同じ名前。
+    public let slot: String
+    /// 5 列 × 4 段のどこか。
+    public let column, row, rows: Int
+    public let label: String
+    public let name: String
+    public let action: KeyAction
+    public let flicks: [FlickDirection: KeyAction]
+
+    init(_ slot: String, _ column: Int, _ row: Int, rows: Int = 1, _ label: String, _ action: KeyAction,
+         flicks: [FlickDirection: KeyAction] = [:], name: String? = nil) {
+        self.slot = slot
+        self.column = column
+        self.row = row
+        self.rows = rows
+        self.label = label
+        self.name = name ?? label
+        self.action = action
+        self.flicks = flicks
+    }
+
+    /// 割り当てのない方向は nil。
+    public func action(for direction: FlickDirection) -> KeyAction? {
+        direction == .center ? action : flicks[direction]
+    }
+
+    /// 弾いている間に見せる文字。
+    public func preview(for direction: FlickDirection) -> String {
+        switch action(for: direction) {
+        case .kana(let c): String(c)
+        case .text(let s): s
+        case .none: ""
+        default: label
+        }
+    }
+}
+
+public enum Layouts {
+    public static let columns = 5, rows = 4
+
+    // 順に タップ・左・上・右・下。空白は割り当てなし
+    private static let kana = [
+        "あいうえお", "かきくけこ", "さしすせそ",
+        "たちつてと", "なにぬねの", "はひふへほ",
+        "まみむめも", "や「ゆ」よ", "らりるれろ",
+        "", "わをんー〜", "、。？！…",
+    ]
+    private static let abc = [
+        "@#/&_", "abc  ", "def  ",
+        "ghi  ", "jkl  ", "mno  ",
+        "pqrs ", "tuv  ", "wxyz ",
+        "", "'\"():", ".,?!-",
+    ]
+    private static let number = [
+        "1☆♪→ ", "2¥$€ ", "3%°# ",
+        "4○*・ ", "5+×÷ ", "6<=> ",
+        "7「」: ", "8〒々〆 ", "9^|\\ ",
+        "()[] ", "0〜…  ", ".,-/ ",
+    ]
+
+    public static func keys(_ id: LayoutId, needsGlobe: Bool, isComposing: Bool, enterLabel: String) -> [FlickKey] {
+        func toLayout(_ row: Int, _ target: LayoutId) -> FlickKey {
+            let (label, name) = switch target {
+            case .kana: ("あいう", "かな")
+            case .abc: ("ABC", "英字")
+            case .number: ("☆123", "数字と記号")
+            }
+            return FlickKey("side\(row)", 0, row, label, .switchLayout(target), name: name)
+        }
+        var keys = [
+            toLayout(0, id == .number ? .kana : .number),
+            toLayout(1, id == .abc ? .kana : .abc),
+            FlickKey("side2", 0, 2, rows: needsGlobe ? 1 : 2, "閉じる", .dismiss, name: "キーボードを閉じる"),
+            FlickKey("delete", 4, 0, "⌫", .delete, name: "削除"),
+            FlickKey("space", 4, 1, isComposing ? "変換" : "空白", .space),
+            FlickKey("enter", 4, 2, rows: 2, isComposing ? "確定" : enterLabel, .enter),
+        ]
+        if needsGlobe { keys.append(FlickKey("side3", 0, 3, "🌐", .nextKeyboard, name: "次のキーボード")) }
+
+        let table = switch id {
+        case .kana: kana
+        case .abc: abc
+        case .number: number
+        }
+        for (index, characters) in table.enumerated() {
+            let slot = "key\(index)", column = 1 + index % 3, row = index / 3
+            guard !characters.isEmpty else {
+                keys.append(id == .kana
+                    ? FlickKey(slot, column, row, "小゛゜", .modifyKana, name: "濁点、半濁点、小文字")
+                    : FlickKey(slot, column, row, "a/A", .shift, name: "大文字"))
+                continue
+            }
+            var actions: [FlickDirection: KeyAction] = [:]
+            for (direction, c) in zip(FlickDirection.allCases, characters) where c != " " {
+                actions[direction] = id == .kana ? .kana(c) : .text(String(c))
+            }
+            let label = switch id {
+            case .kana: index == 11 ? "、。?!" : String(characters.prefix(1))
+            case .abc: characters.trimmingCharacters(in: .whitespaces)
+            case .number: index == 9 ? "()[]" : index == 11 ? ".,-/" : String(characters.prefix(1))
+            }
+            let tap = actions.removeValue(forKey: .center)!
+            keys.append(FlickKey(slot, column, row, label, tap, flicks: actions))
+        }
+        return keys
+    }
+}

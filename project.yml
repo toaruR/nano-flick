@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: MIT
+# XcodeGen の定義。build.sh がエンジンとモデルを用意してから使う。
+name: NanoFlick
+options:
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "0.0.1"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  Core:
+    path: Core
+  Engine:
+    path: Engine
+targets:
+  NanoFlick:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes: [Licenses]
+      - path: App/Licenses
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.nanoflick.ios
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: NanoFlick
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    dependencies:
+      - target: Keyboard
+        embed: true
+  Keyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+        excludes: [Info.plist]
+      - path: model
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.nanoflick.ios.keyboard
+        INFOPLIST_FILE: Keyboard/Info.plist
+        APPLICATION_EXTENSION_API_ONLY: YES
+        OTHER_LDFLAGS: ["$(inherited)", "-L$(SRCROOT)/build/lib", "-lmitsume_ggml", "-lc++", "-framework", "Accelerate"]
+    dependencies:
+      - package: Core
+        product: NanoFlickCore
+      - package: Engine
+        product: NanoEngine

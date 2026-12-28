@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT
+
+import CNano
+import Foundation
+
+/// 変換エンジン。1 本の列で順番に動かし、古くなった依頼は飛ばす。
+public final class NanoEngine: @unchecked Sendable {
+    static let candidateLimit: UInt32 = 10
+
+    private let queue = DispatchQueue(label: "nano", qos: .userInteractive)
+    private let lock = NSLock()
+    // queue の中だけで触る
+    private var runtime: OpaquePointer?
+    private var lastContext = ""
+    // lock で守る
+    private var latest = 0
+    private var lastMilliseconds = 0.0
+
+    public init() {}
+
+    /// 直前の変換にかかった時間。
+    public var milliseconds: Double { lock.withLock { lastMilliseconds } }
+
+    /// モデルを開く。2 回目からは何もせず、すぐに知らせる。
+    public func open(model: String, completion: @escaping @Sendable (Bool) -> Void) {
+        queue.async { [self] in
+            if runtime == nil {
+                // 読むだけの重みを書き出す場所
+                setenv("TMPDIR", NSTemporaryDirectory(), 1)
+                runtime = model.withCString {
+                    var config = MitsumeGgmlConfig(model_dir: $0, device_mode: 1, lm_quant: 2, n_threads: 0)
+                    return mitsume_ggml_open(&config)
+                }
+            }
+            completion(runtime != nil)
+        }
+    }
+
+    public func convert(id: Int, context: String, reading: String, completion: @escaping @Sendable ([String]) -> Void) {
+        lock.withLock { latest = id }
+        queue.async { [self] in
+            guard lock.withLock({ latest == id }), let results = run(context, reading) else { return }
+            completion(results)
+        }
+    }
+
+    /// 終わるまで待つ。まだ開いていなければ nil。
+    public func convertNow(id: Int, context: String, reading: String) -> [String]? {
+        // 待っている古い依頼を飛ばして、すぐに順番が来るようにする
+        lock.withLock { latest = id + 1 }
+        return queue.sync { run(context, reading) }
+    }
+
+    /// メモリが足りないという知らせを受けたとき。
+    public func releaseCaches() {
+        queue.async { [self] in
+            if let runtime { mitsume_ggml_clear_cache(runtime) }
+        }
+    }
+
+    public static var memory: (now: Int, peak: Int, left: Int) {
+        let m = nano_memory()
+        return (Int(m.now), Int(m.peak), Int(m.left))
+    }
+
+    private func run(_ context: String, _ reading: String) -> [String]? {
+        guard let runtime else { return nil }
+        if context != lastContext {
+            mitsume_ggml_reset_live(runtime)
+            lastContext = context
+        }
+        let start = DispatchTime.now()
+        var list = MitsumeGgmlCandidateList()
+        guard mitsume_ggml_convert_live(runtime, context, reading, Self.candidateLimit, &list) == 0 else { return [] }
+        defer { mitsume_ggml_candidate_list_free(&list) }
+        let results = UnsafeBufferPointer(start: list.items, count: list.count).map { String(cString: $0.text) }
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
+        lock.withLock { lastMilliseconds = elapsed }
+        return results
+    }
+}

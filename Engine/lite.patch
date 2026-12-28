@@ -1,0 +1,533 @@
+diff --git a/crates/mitsume-ggml/cpp/ggml_charlm.cpp b/crates/mitsume-ggml/cpp/ggml_charlm.cpp
+index 85bbff1..62ce08f 100644
+--- a/crates/mitsume-ggml/cpp/ggml_charlm.cpp
++++ b/crates/mitsume-ggml/cpp/ggml_charlm.cpp
+@@ -75,7 +75,10 @@ struct MgCharLM {
+     std::vector<std::vector<uint8_t>> dag_v; // [L][H * M * hd * kv_elem_bytes], layout [hd, M, H]
+     std::vector<float> dag_norm;             // [M * D]
+ 
++    FileBacked file_backed;
++
+     ~MgCharLM() {
++        file_backed.restore();
+         if (repack_buf) ggml_backend_buffer_free(repack_buf);
+         if (repack_ctx) ggml_free(repack_ctx);
+         if (weight_buf) ggml_backend_buffer_free(weight_buf);
+@@ -279,35 +282,54 @@ inline ggml_tensor * project_vocab(ggml_context * ctx, const MgCharLM * lm, ggml
+     return logits;
+ }
+ 
+-/// Fallback standalone vocab projection (used only on 100% cached DAG hit where no Transformer graph runs).
++/// Project the queried rows through the vocab head in small chunks, so the logits never need more than
++/// `64 * emb_rows` floats. Row 0 is `first` and row r is `rest[r - 1]`; with `first == nullptr`, row r is `rest[r]`.
++/// The rows are copied before any graph runs, so they may live in the graph allocator's buffer.
+ void project_and_gather_host(
+     MgCharLM * lm,
+-    const float * states, int32_t total_rows,
++    const float * first, const float * rest, int32_t total_rows,
+     const int32_t * q_rows, const int32_t * q_toks, size_t n_queries,
+     float * out_logprobs
+ ) {
+     if (n_queries == 0) return;
++    constexpr int32_t chunk = 64;
+     const int32_t D = lm->cfg.d_model;
+     std::vector<int32_t> unique_rows, local_rows;
+     dedup_query_rows(total_rows, q_rows, n_queries, unique_rows, local_rows);
+     const int32_t U = (int32_t)unique_rows.size();
+     std::vector<float> u_states((size_t)U * D);
+     for (int32_t u = 0; u < U; ++u) {
+-        std::memcpy(u_states.data() + (size_t)u * D, states + (size_t)unique_rows[u] * D, (size_t)D * sizeof(float));
++        const int32_t r = unique_rows[u];
++        const float * src = !first ? rest + (size_t)r * D : r == 0 ? first : rest + (size_t)(r - 1) * D;
++        std::memcpy(u_states.data() + (size_t)u * D, src, (size_t)D * sizeof(float));
++    }
++    std::vector<int32_t> chunk_rows, chunk_toks;
++    std::vector<size_t> chunk_q;
++    std::vector<float> chunk_lp;
++    for (int32_t u0 = 0; u0 < U; u0 += chunk) {
++        const int32_t n = std::min(chunk, U - u0);
++        chunk_rows.clear(); chunk_toks.clear(); chunk_q.clear();
++        for (size_t i = 0; i < n_queries; ++i) {
++            if (local_rows[i] >= u0 && local_rows[i] < u0 + n) {
++                chunk_rows.push_back(local_rows[i] - u0);
++                chunk_toks.push_back(q_toks[i]);
++                chunk_q.push_back(i);
++            }
++        }
++        chunk_lp.resize(chunk_q.size());
++        ggml_init_params gp{ggml_tensor_overhead() * 16 + ggml_graph_overhead(), nullptr, true};
++        ggml_context * ctx = ggml_init(gp);
++        ggml_tensor * t_u = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, D, n);
++        ggml_tensor * logits = project_vocab(ctx, lm, t_u); // [emb_rows, n]
++        ggml_cgraph * gf = ggml_new_graph(ctx);
++        ggml_build_forward_expand(gf, logits);
++        lm->alloc_graph(gf, Plan::Project);
++        ggml_backend_tensor_set(t_u, u_states.data() + (size_t)u0 * D, 0, (size_t)n * D * sizeof(float));
++        lm->runner.compute_graph(gf);
++        gather_logprobs_from_tensor(lm, logits, n, chunk_rows, chunk_toks.data(), chunk_q.size(), chunk_lp.data());
++        ggml_free(ctx);
++        for (size_t i = 0; i < chunk_q.size(); ++i) out_logprobs[chunk_q[i]] = chunk_lp[i];
+     }
+-
+-    ggml_init_params gp{ggml_tensor_overhead() * 16 + ggml_graph_overhead(), nullptr, true};
+-    ggml_context * ctx = ggml_init(gp);
+-    ggml_tensor * t_u = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, D, U);
+-    ggml_tensor * logits = project_vocab(ctx, lm, t_u); // [emb_rows, U]
+-    ggml_cgraph * gf = ggml_new_graph(ctx);
+-    ggml_build_forward_expand(gf, logits);
+-    lm->alloc_graph(gf, Plan::Project);
+-    ggml_backend_tensor_set(t_u, u_states.data(), 0, u_states.size() * sizeof(float));
+-    lm->runner.compute_graph(gf);
+-
+-    gather_logprobs_from_tensor(lm, logits, U, local_rows, q_toks, n_queries, out_logprobs);
+-    ggml_free(ctx);
+ }
+ 
+ /// Slice `[hd, len, H]` from `[hd, total_T, H]` raw byte buffer (offset along dim 1).
+@@ -368,7 +390,7 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
+             has_arm_sme2() ||
+ #endif
+ #if defined(__x86_64__) || defined(_M_X64)
+-            (mitsume_cpu::cpu_features().avx2_fma &&
++            (!std::getenv("MITSUME_GGML_NO_DIRECT") && mitsume_cpu::cpu_features().avx2_fma &&
+              (cfg->quant_mode == MG_QUANT_Q8_0 || cfg->quant_mode == MG_QUANT_F16))
+ #elif (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__APPLE__)
+             // Only when CPU is asked for: the direct matmuls have no NEON kernels yet, so Auto keeps ggml's.
+@@ -390,7 +412,7 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
+         lm->direct_sme2 = std::move(d);
+         return lm;
+     }
+-    lm->runner.init(has_gpu ? cfg->device_mode : MG_DEVICE_CPU, cfg->n_threads, (size_t)cfg->layers * 96 + 128);
++    lm->runner.init(has_gpu ? cfg->device_mode : MG_DEVICE_CPU, cfg->n_threads, (size_t)cfg->layers * 96 + 128, false);
+     lm->kv_type = lm->runner.is_cpu ? GGML_TYPE_F32 : GGML_TYPE_F16;
+     lm->kv_elem_bytes = lm->runner.is_cpu ? sizeof(float) : sizeof(ggml_fp16_t);
+     lm->pin_attn_cpu = lm->runner.is_cpu && lm->runner.use_blas;
+@@ -424,7 +446,16 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
+ 
+     std::vector<float> emb_f32;
+     std::string emb_err;
+-    if (!load_charlm_emb_f32(tmap, D, emb_f32, lm->emb_rows, lm->emb_dim, emb_err)) {
++    const auto it_eh = tmap.find("emb_head.weight"), it_et = tmap.find("emb_tail.weight"), it_ep = tmap.find("emb_tail_proj.weight");
++    // Two-band F16 embeddings on the CPU are written straight into the F16 table, with no F32 copy of it.
++    const bool direct_emb = lm->runner.is_cpu && tmap.find("emb.weight") == tmap.end() &&
++        it_eh != tmap.end() && it_et != tmap.end() && it_ep != tmap.end() && it_eh->second.dtype == 1 &&
++        it_eh->second.ndim == 2 && it_et->second.ndim == 2 && it_ep->second.ndim == 2 && it_eh->second.shape[1] == D &&
++        it_ep->second.shape[0] == D && it_ep->second.shape[1] == it_et->second.shape[1];
++    if (direct_emb) {
++        lm->emb_rows = (int32_t)(it_eh->second.shape[0] + it_et->second.shape[0]);
++        lm->emb_dim = D;
++    } else if (!load_charlm_emb_f32(tmap, D, emb_f32, lm->emb_rows, lm->emb_dim, emb_err)) {
+         set_err(err_buf, err_cap, emb_err);
+         delete lm; return nullptr;
+     }
+@@ -446,7 +477,7 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
+         lm->norm_b = ggml_new_tensor_1d(lm->weight_ctx, GGML_TYPE_F32, D);
+         uploads.emplace_back(lm->norm_b, view_to_f32(*v_nb));
+     }
+-    uploads.emplace_back(lm->emb_f16, emb_f32);
++    if (!direct_emb) uploads.emplace_back(lm->emb_f16, emb_f32);
+     if (E != D) {
+         std::vector<float> ep_in;
+         std::string ep_err;
+@@ -465,14 +496,38 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
+         lm->emb_proj_out = ggml_new_tensor_2d(lm->weight_ctx, GGML_TYPE_F16, D, E);
+         uploads.emplace_back(lm->emb_proj_out, std::move(ep_out));
+     }
+-    lm->emb_head = new_2d_matmul_w(q_head, E, lm->emb_rows);
+-    uploads.emplace_back(lm->emb_head, std::move(emb_f32));
++    if (lm->runner.is_cpu && q_head == GGML_TYPE_F16) {
++        lm->emb_head = lm->emb_f16; // same values and type: one table serves lookup and projection
++    } else {
++        lm->emb_head = new_2d_matmul_w(q_head, E, lm->emb_rows);
++        uploads.emplace_back(lm->emb_head, std::move(emb_f32));
++    }
++    emb_f32 = {};
+     uploads.emplace_back(lm->norm_w, view_to_f32(*v_nw));
+ 
+     const int32_t F_default = cfg->ffn;
+     const int32_t hd = D / cfg->heads;
+     const int32_t qkv_out = (cfg->heads + 2 * lm->kv_heads) * hd;
+     lm->blocks.resize(cfg->layers);
++    // Layers mapped to the same attention or FFN weights share one tensor. A layer with its own LoRA never shares.
++    std::vector<int> attn_owner(cfg->layers), ffn_owner(cfg->layers);
++    const bool decoupled = tmap.count("attns.0.qkv.weight") != 0;
++    for (int i = 0; i < cfg->layers; ++i) {
++        attn_owner[i] = ffn_owner[i] = i;
++        const std::string pfx = "layers." + std::to_string(i) + ".";
++        const auto has = [&](const char * n) { return tmap.count(pfx + n + "_a.weight") != 0; };
++        if (!decoupled) continue;
++        for (int j = i - 1; j >= 0; --j) {
++            if (i < cfg->attn_map_len && cfg->attn_map[i] == cfg->attn_map[j] && attn_owner[j] == j && !has("qkv") && !has("proj")) attn_owner[i] = j;
++            if (i < cfg->ffn_map_len && cfg->ffn_map[i] == cfg->ffn_map[j] && ffn_owner[j] == j &&
++                !has("fc_gate") && !has("fc_up") && !has("fc_down") && !has("fc1") && !has("fc2")) ffn_owner[i] = j;
++        }
++        const std::string ap = "layers." + std::to_string(attn_owner[i]) + ".", fp = "layers." + std::to_string(ffn_owner[i]) + ".";
++        if (tmap.count(ap + "qkv_a.weight") || tmap.count(ap + "proj_a.weight")) attn_owner[i] = i;
++        for (const char * n : {"fc_gate", "fc_up", "fc_down", "fc1", "fc2"}) if (tmap.count(fp + n + "_a.weight")) ffn_owner[i] = i;
++    }
++    // Pass 0 creates the tensors, pass 1 fills them one layer at a time, so only one layer is ever held in F32.
++    const auto each_layer = [&](bool fill) -> bool {
+     for (int i = 0; i < cfg->layers; ++i) {
+         auto & blk = lm->blocks[i];
+         std::vector<float> ln1w, ln1b, ln2w, ln2b, w_qkv, w_proj, w_fc_gate, w_fc1, w_fc2;
+@@ -486,41 +541,62 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
+                                    ln1w, ln1b, ln2w, ln2b,
+                                    w_qkv, w_proj, w_fc_gate, w_fc1, w_fc2, w_err)) {
+             set_err(err_buf, err_cap, w_err);
+-            delete lm; return nullptr;
++            return false;
++        }
++        const auto put = [&](ggml_tensor * dst, const std::vector<float> & src) { upload_tensor_f32(dst, src.data()); };
++        if (fill) {
++            put(blk.ln1_w, ln1w);
++            put(blk.ln2_w, ln2w);
++            if (blk.ln1_b) { put(blk.ln1_b, ln1b); put(blk.ln2_b, ln2b); }
++            if (attn_owner[i] == i) { put(blk.qkv_w, w_qkv); put(blk.proj_w, w_proj); }
++            if (ffn_owner[i] == i) {
++                if (blk.fc_gate_up_w) {
++                    w_fc_gate.insert(w_fc_gate.end(), w_fc1.begin(), w_fc1.end());
++                    put(blk.fc_gate_up_w, w_fc_gate);
++                } else {
++                    if (blk.fc_gate_w) put(blk.fc_gate_w, w_fc_gate);
++                    put(blk.fc1_w, w_fc1);
++                }
++                put(blk.fc2_w, w_fc2);
++            }
++            continue;
+         }
+         const ggml_type q_ffn_layer = pick_lm_quant(cfg->quant_mode, F);
+         blk.ln1_w = ggml_new_tensor_1d(lm->weight_ctx, GGML_TYPE_F32, D);
+         blk.ln2_w = ggml_new_tensor_1d(lm->weight_ctx, GGML_TYPE_F32, D);
+-        uploads.emplace_back(blk.ln1_w, std::move(ln1w));
+-        uploads.emplace_back(blk.ln2_w, std::move(ln2w));
+         if (!lm->use_rmsnorm) {
+             blk.ln1_b = ggml_new_tensor_1d(lm->weight_ctx, GGML_TYPE_F32, D);
+             blk.ln2_b = ggml_new_tensor_1d(lm->weight_ctx, GGML_TYPE_F32, D);
+-            uploads.emplace_back(blk.ln1_b, std::move(ln1b));
+-            uploads.emplace_back(blk.ln2_b, std::move(ln2b));
+         }
+-        blk.qkv_w = new_2d_matmul_w(q_d, D, (int64_t)qkv_out);
+-        blk.proj_w = new_2d_matmul_w(q_d, D, D);
++        if (attn_owner[i] != i) {
++            blk.qkv_w = lm->blocks[attn_owner[i]].qkv_w;
++            blk.proj_w = lm->blocks[attn_owner[i]].proj_w;
++        } else {
++            blk.qkv_w = new_2d_matmul_w(q_d, D, (int64_t)qkv_out);
++            blk.proj_w = new_2d_matmul_w(q_d, D, D);
++        }
++        if (ffn_owner[i] != i) {
++            const auto & o = lm->blocks[ffn_owner[i]];
++            blk.fc_gate_up_w = o.fc_gate_up_w;
++            blk.fc_gate_w = o.fc_gate_w;
++            blk.fc1_w = o.fc1_w;
++            blk.fc2_w = o.fc2_w;
++            continue;
++        }
+         // Preserve full 64-row MM tiles and the same few-row MMA split-K
+         // schedule (both F and 2F are >64 and <2048, so nt=1 and nsg is unchanged).
+         if (lm->runner.is_metal && lm->is_swiglu && q_d == GGML_TYPE_F16 &&
+             D == 512 && F > 64 && F < 1024 && F % 64 == 0) {
+             blk.fc_gate_up_w = new_2d_matmul_w(q_d, D, 2 * F);
+-            w_fc_gate.insert(w_fc_gate.end(), w_fc1.begin(), w_fc1.end());
+-            uploads.emplace_back(blk.fc_gate_up_w, std::move(w_fc_gate));
+         } else {
+-            if (lm->is_swiglu) {
+-                blk.fc_gate_w = new_2d_matmul_w(q_d, D, F);
+-                uploads.emplace_back(blk.fc_gate_w, std::move(w_fc_gate));
+-            }
++            if (lm->is_swiglu) blk.fc_gate_w = new_2d_matmul_w(q_d, D, F);
+             blk.fc1_w = new_2d_matmul_w(q_d, D, F);
+-            uploads.emplace_back(blk.fc1_w, std::move(w_fc1));
+         }
+         blk.fc2_w = new_2d_matmul_w(q_ffn_layer, F, D);
+-        uploads.emplace_back(blk.qkv_w, std::move(w_qkv));
+-        uploads.emplace_back(blk.proj_w, std::move(w_proj));
+-        uploads.emplace_back(blk.fc2_w, std::move(w_fc2));
+     }
++    return true;
++    };
++    if (!each_layer(false)) { delete lm; return nullptr; }
+ 
+     lm->weight_buf = ggml_backend_alloc_ctx_tensors(lm->weight_ctx, lm->runner.backend);
+     if (!lm->weight_buf) {
+@@ -540,6 +616,32 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
+     }
+     for (auto & kv : uploads) {
+         upload_tensor_f32(kv.first, kv.second.data());
++        kv.second = {};
++    }
++    if (direct_emb) {
++        const MgTensorView & vh = it_eh->second;
++        const std::vector<float> t_f = view_to_f32(it_et->second), p_f = view_to_f32(it_ep->second);
++        const int32_t cut = (int32_t)vh.shape[0], n_tail = (int32_t)it_et->second.shape[0], td = (int32_t)it_et->second.shape[1];
++        const size_t row_bytes = (size_t)D * sizeof(ggml_fp16_t);
++        ggml_backend_tensor_set(lm->emb_f16, vh.data, 0, (size_t)cut * row_bytes);
++        std::vector<float> row(D);
++        std::vector<ggml_fp16_t> row16(D);
++        for (int32_t r = 0; r < n_tail; ++r) {
++            const float * trow = t_f.data() + (size_t)r * td;
++            for (int32_t d = 0; d < D; ++d) {
++                const float * prow = p_f.data() + (size_t)d * td;
++                float acc = 0.0f;
++                for (int32_t k = 0; k < td; ++k) acc += trow[k] * prow[k];
++                row[d] = acc;
++            }
++            ggml_fp32_to_fp16_row(row.data(), row16.data(), D);
++            ggml_backend_tensor_set(lm->emb_f16, row16.data(), (size_t)(cut + r) * row_bytes, row_bytes);
++        }
++    }
++    if (!each_layer(true)) { delete lm; return nullptr; }
++    if (lm->runner.is_cpu) {
++        lm->file_backed.back(lm->weight_buf);
++        lm->file_backed.back(lm->repack_buf);
+     }
+     return lm;
+ }
+@@ -669,10 +771,7 @@ int32_t mg_charlm_eval_dag_forward(
+ 
+     if (prefix_hit && R == M && lm->cached_dag_len == M) {
+         if (U > 0) {
+-            std::vector<float> states((size_t)(1 + M) * D);
+-            std::memcpy(states.data(), lm->prefix_last.data(), (size_t)D * sizeof(float));
+-            std::memcpy(states.data() + D, lm->dag_norm.data(), (size_t)M * D * sizeof(float));
+-            project_and_gather_host(lm, states.data(), 1 + M, q_rows, q_toks, n_queries, out_logprobs);
++            project_and_gather_host(lm, lm->prefix_last.data(), lm->dag_norm.data(), 1 + M, q_rows, q_toks, n_queries, out_logprobs);
+         }
+         return 0;
+     }
+@@ -700,7 +799,7 @@ int32_t mg_charlm_eval_dag_forward(
+         ggml_tensor * t_prev_states = nullptr;
+         ggml_tensor * t_urows = nullptr;
+         ggml_tensor * logits = nullptr;
+-        if (U > 0) {
++        if (U > 0 && !lm->runner.is_cpu) {
+             t_prev_states = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, D, 1 + R);
+             ggml_tensor * full_states = ggml_concat(ctx, t_prev_states, tail_norm, 1); // [D, 1 + M]
+             t_urows = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, U);
+@@ -766,6 +865,9 @@ int32_t mg_charlm_eval_dag_forward(
+         }
+         lm->cached_dag_len = M;
+         ggml_free(ctx);
++        if (!logits) {
++            project_and_gather_host(lm, lm->prefix_last.data(), lm->dag_norm.data(), 1 + M, q_rows, q_toks, n_queries, out_logprobs);
++        }
+         return 0;
+     }
+ 
+@@ -789,7 +891,7 @@ int32_t mg_charlm_eval_dag_forward(
+         ggml_tensor * t_plast = nullptr;
+         ggml_tensor * t_urows = nullptr;
+         ggml_tensor * logits = nullptr;
+-        if (U > 0) {
++        if (U > 0 && !lm->runner.is_cpu) {
+             t_plast = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, D, 1);
+             ggml_tensor * full_states = ggml_concat(ctx, t_plast, dag_n, 1); // [D, 1 + M]
+             t_urows = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, U);
+@@ -837,6 +939,9 @@ int32_t mg_charlm_eval_dag_forward(
+         }
+         lm->cached_dag_len = M;
+         ggml_free(ctx);
++        if (!logits) {
++            project_and_gather_host(lm, lm->prefix_last.data(), lm->dag_norm.data(), 1 + M, q_rows, q_toks, n_queries, out_logprobs);
++        }
+         return 0;
+     }
+ 
+@@ -866,7 +971,7 @@ int32_t mg_charlm_eval_dag_forward(
+ 
+     ggml_tensor * t_urows = nullptr;
+     ggml_tensor * logits = nullptr;
+-    if (U > 0) {
++    if (U > 0 && !lm->runner.is_cpu) {
+         t_urows = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, U);
+         logits = project_vocab(ctx, lm, ggml_get_rows(ctx, tail_norm, t_urows));
+         ggml_set_output(logits);
+@@ -937,6 +1042,9 @@ int32_t mg_charlm_eval_dag_forward(
+     }
+     lm->cached_dag_len = M;
+     ggml_free(ctx);
++    if (!logits) {
++        project_and_gather_host(lm, lm->prefix_last.data(), lm->dag_norm.data(), 1 + M, q_rows, q_toks, n_queries, out_logprobs);
++    }
+     return 0;
+ }
+ 
+@@ -974,7 +1082,7 @@ int32_t mg_charlm_eval_dag_reverse(
+                          t_pos, t_mask, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+     }
+     ggml_tensor * normed = layer_norm(ctx, x, lm->norm_w, lm->norm_b);
+-    ggml_tensor * logits = project_vocab(ctx, lm, ggml_get_rows(ctx, normed, t_urows));
++    ggml_tensor * logits = lm->runner.is_cpu ? normed : project_vocab(ctx, lm, ggml_get_rows(ctx, normed, t_urows));
+ 
+     ggml_cgraph * gf = ggml_new_graph_custom(ctx, (size_t)L * 64 + 80, false);
+     ggml_build_forward_expand(gf, logits);
+@@ -982,10 +1090,14 @@ int32_t mg_charlm_eval_dag_reverse(
+     ggml_backend_tensor_set(t_ids, toks, 0, (size_t)T * sizeof(int32_t));
+     ggml_backend_tensor_set(t_pos, pos, 0, (size_t)T * sizeof(int32_t));
+     ggml_backend_tensor_set(t_mask, mask_f32, 0, (size_t)T * T * sizeof(float));
+-    ggml_backend_tensor_set(t_urows, unique_rows.data(), 0, (size_t)U * sizeof(int32_t));
++    if (!lm->runner.is_cpu) ggml_backend_tensor_set(t_urows, unique_rows.data(), 0, (size_t)U * sizeof(int32_t));
+     lm->runner.compute_graph(gf);
+ 
+-    gather_logprobs_from_tensor(lm, logits, U, local_rows, q_toks, n_queries, out_logprobs);
++    if (lm->runner.is_cpu) {
++        project_and_gather_host(lm, nullptr, (const float *)logits->data, T, q_rows, q_toks, n_queries, out_logprobs);
++    } else {
++        gather_logprobs_from_tensor(lm, logits, U, local_rows, q_toks, n_queries, out_logprobs);
++    }
+     ggml_free(ctx);
+     return 0;
+ }
+@@ -1066,7 +1178,7 @@ int32_t mg_charlm_exact_forward(
+     const int32_t M = (int32_t)trie_toks.size();
+     if (M == 0) {
+         std::vector<float> lp(q_rows.size());
+-        project_and_gather_host(lm, lm->prefix_last.data(), 1, q_rows.data(), q_toks.data(), q_rows.size(), lp.data());
++        project_and_gather_host(lm, lm->prefix_last.data(), nullptr, 1, q_rows.data(), q_toks.data(), q_rows.size(), lp.data());
+         for (size_t i = 0; i < q_cand.size(); ++i) out_sums[q_cand[i]] += lp[i];
+         return 0;
+     }
+@@ -1105,7 +1217,7 @@ int32_t mg_charlm_exact_forward(
+     }
+     ggml_tensor * normed = layer_norm(ctx, x, lm->norm_w, lm->norm_b); // [D, M]
+     ggml_tensor * all_st = ggml_concat(ctx, t_plast, normed, 1);        // [D, 1 + M]
+-    ggml_tensor * logits = project_vocab(ctx, lm, ggml_get_rows(ctx, all_st, t_urows));
++    ggml_tensor * logits = lm->runner.is_cpu ? normed : project_vocab(ctx, lm, ggml_get_rows(ctx, all_st, t_urows));
+ 
+     ggml_cgraph * gf = ggml_new_graph_custom(ctx, (size_t)L * 72 + 96, false);
+     ggml_build_forward_expand(gf, logits);
+@@ -1113,8 +1225,8 @@ int32_t mg_charlm_exact_forward(
+     ggml_backend_tensor_set(t_ids, trie_toks.data(), 0, trie_toks.size() * sizeof(int32_t));
+     ggml_backend_tensor_set(t_pos, trie_pos.data(), 0, trie_pos.size() * sizeof(int32_t));
+     ggml_backend_tensor_set(t_mask, mask.data(), 0, mask.size() * sizeof(float));
+-    ggml_backend_tensor_set(t_plast, lm->prefix_last.data(), 0, (size_t)D * sizeof(float));
+-    ggml_backend_tensor_set(t_urows, unique_rows.data(), 0, (size_t)U * sizeof(int32_t));
++    if (!lm->runner.is_cpu) ggml_backend_tensor_set(t_plast, lm->prefix_last.data(), 0, (size_t)D * sizeof(float));
++    if (!lm->runner.is_cpu) ggml_backend_tensor_set(t_urows, unique_rows.data(), 0, (size_t)U * sizeof(int32_t));
+     for (int32_t i = 0; i < L; ++i) {
+         ggml_backend_tensor_set(pK[i], lm->prefix_k[i].data(), 0, lm->prefix_k[i].size());
+         ggml_backend_tensor_set(pV[i], lm->prefix_v[i].data(), 0, lm->prefix_v[i].size());
+@@ -1122,7 +1234,11 @@ int32_t mg_charlm_exact_forward(
+     lm->runner.compute_graph(gf);
+ 
+     std::vector<float> lp(q_rows.size());
+-    gather_logprobs_from_tensor(lm, logits, U, local_rows, q_toks.data(), q_rows.size(), lp.data());
++    if (lm->runner.is_cpu) {
++        project_and_gather_host(lm, lm->prefix_last.data(), (const float *)logits->data, 1 + M, q_rows.data(), q_toks.data(), q_rows.size(), lp.data());
++    } else {
++        gather_logprobs_from_tensor(lm, logits, U, local_rows, q_toks.data(), q_rows.size(), lp.data());
++    }
+     ggml_free(ctx);
+ 
+     for (size_t i = 0; i < q_cand.size(); ++i) {
+@@ -1228,7 +1344,7 @@ int32_t mg_charlm_exact_reverse(
+                          t_pos, t_mask, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+     }
+     ggml_tensor * normed = layer_norm(ctx, x, lm->norm_w, lm->norm_b);
+-    ggml_tensor * logits = project_vocab(ctx, lm, ggml_get_rows(ctx, normed, t_urows));
++    ggml_tensor * logits = lm->runner.is_cpu ? normed : project_vocab(ctx, lm, ggml_get_rows(ctx, normed, t_urows));
+ 
+     ggml_cgraph * gf = ggml_new_graph_custom(ctx, (size_t)L * 64 + 80, false);
+     ggml_build_forward_expand(gf, logits);
+@@ -1236,11 +1352,15 @@ int32_t mg_charlm_exact_reverse(
+     ggml_backend_tensor_set(t_ids, trie_toks.data(), 0, trie_toks.size() * sizeof(int32_t));
+     ggml_backend_tensor_set(t_pos, trie_pos.data(), 0, trie_pos.size() * sizeof(int32_t));
+     ggml_backend_tensor_set(t_mask, mask.data(), 0, mask.size() * sizeof(float));
+-    ggml_backend_tensor_set(t_urows, unique_rows.data(), 0, (size_t)U * sizeof(int32_t));
++    if (!lm->runner.is_cpu) ggml_backend_tensor_set(t_urows, unique_rows.data(), 0, (size_t)U * sizeof(int32_t));
+     lm->runner.compute_graph(gf);
+ 
+     std::vector<float> lp(q_rows.size());
+-    gather_logprobs_from_tensor(lm, logits, U, local_rows, q_toks.data(), q_rows.size(), lp.data());
++    if (lm->runner.is_cpu) {
++        project_and_gather_host(lm, nullptr, (const float *)logits->data, M, q_rows.data(), q_toks.data(), q_rows.size(), lp.data());
++    } else {
++        gather_logprobs_from_tensor(lm, logits, U, local_rows, q_toks.data(), q_rows.size(), lp.data());
++    }
+     ggml_free(ctx);
+ 
+     for (size_t i = 0; i < q_cand.size(); ++i) {
+diff --git a/crates/mitsume-ggml/cpp/ggml_common.hpp b/crates/mitsume-ggml/cpp/ggml_common.hpp
+index f2ac749..7768374 100644
+--- a/crates/mitsume-ggml/cpp/ggml_common.hpp
++++ b/crates/mitsume-ggml/cpp/ggml_common.hpp
+@@ -672,6 +672,55 @@ inline bool load_charlm_layer_f32(
+     return true;
+ }
+ 
++#if defined(__unix__) || defined(__APPLE__)
++} // namespace mitsume_ggml
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <unistd.h>
++namespace mitsume_ggml {
++/// Backs finished, read-only weights with a private unlinked file. Clean file pages do not count towards the
++/// memory limit of an iOS extension and can be dropped and read again. Any failure leaves the memory as it was.
++struct FileBacked {
++    std::vector<std::pair<void *, size_t>> ranges;
++    void back(void * ptr, size_t size) {
++        const size_t page = (size_t)sysconf(_SC_PAGESIZE);
++        const uintptr_t a = ((uintptr_t)ptr + page - 1) / page * page, b = ((uintptr_t)ptr + size) / page * page;
++        if (b <= a) return;
++        const char * dir = std::getenv("TMPDIR");
++        std::string path = std::string(dir && *dir ? dir : "/tmp") + "/mitsume-weights-XXXXXX";
++        const int fd = mkstemp(&path[0]);
++        if (fd < 0) return;
++        unlink(path.c_str());
++        const char * p = (const char *)a;
++        size_t left = b - a;
++        while (left > 0) {
++            const ssize_t n = write(fd, p, left);
++            if (n <= 0) break;
++            p += n; left -= (size_t)n;
++        }
++        if (left == 0 && fsync(fd) == 0 &&
++            mmap((void *)a, b - a, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0) != MAP_FAILED) {
++            ranges.emplace_back((void *)a, b - a);
++        }
++        close(fd);
++    }
++    void back(ggml_backend_buffer_t buf) {
++        if (buf) back(ggml_backend_buffer_get_base(buf), ggml_backend_buffer_get_size(buf));
++    }
++    /// The allocator may write to the pages once they are freed, so give it ordinary memory back first.
++    void restore() {
++        for (auto & r : ranges) mmap(r.first, r.second, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED | MAP_ANON, -1, 0);
++        ranges.clear();
++    }
++};
++#else
++struct FileBacked {
++    void back(void *, size_t) {}
++    void back(ggml_backend_buffer_t) {}
++    void restore() {}
++};
++#endif
++
+ /// Upload a 2D/1D float32 weight matrix into a ggml backend tensor (with parallel quantization for large 2D weights).
+ inline void upload_tensor_f32(ggml_tensor * t, const float * src) {
+     const int64_t nrows = ggml_nrows(t);
+diff --git a/crates/mitsume-ggml/cpp/ggml_pruner.cpp b/crates/mitsume-ggml/cpp/ggml_pruner.cpp
+index 166ebd7..84ec774 100644
+--- a/crates/mitsume-ggml/cpp/ggml_pruner.cpp
++++ b/crates/mitsume-ggml/cpp/ggml_pruner.cpp
+@@ -120,7 +120,10 @@ struct MgPruner {
+     std::vector<float> scratch_psum, scratch_stack, scratch_stack_mem, scratch_stack_norm;
+     std::unordered_map<const ggml_tensor *, mitsume_cpu::PackedF32Mat> packed_w;
+ 
++    FileBacked file_backed;
++
+     ~MgPruner() {
++        file_backed.restore();
+         if (weight_buf) ggml_backend_buffer_free(weight_buf);
+         if (weight_ctx) ggml_free(weight_ctx);
+     }
+@@ -828,6 +831,8 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
+         upload_tensor_f32(kv.first, kv.second.data());
+     }
+     if (p->runner.is_cpu) {
++        p->file_backed.back(p->weight_buf);
++        p->file_backed.back(p->char_emb.data(), p->char_emb.size() * sizeof(float));
+         p->direct_cpu = true;
+ #if !defined(__APPLE__)
+         if (mitsume_cpu::cpu_features().avx2_fma) {
