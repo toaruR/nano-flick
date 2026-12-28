@@ -32,7 +32,7 @@ public struct BoardRect: Sendable, Equatable {
     public var center: BoardPoint { BoardPoint(x + width / 2, y + height / 2) }
 }
 
-/// ドラッグで動かす 9 点。四隅、中央と、辺ごと動かす四辺の中ほど。
+/// ドラッグで動かす 9 点。四隅、中央と、辺を曲げたり滑らせたりする四辺の中ほど。
 public enum BoardHandle: String, CaseIterable, Sendable {
     case topLeft, topRight, bottomRight, bottomLeft, center
     case top, right, bottom, left
@@ -73,10 +73,17 @@ public struct KeyAdjustment: Codable, Sendable, Equatable {
     }
 }
 
-/// 四隅・中央・各ボタンの調整で決まる盤面の形。
+/// 四辺の反り。両端を結ぶ線から辺の中ほどまでのずれで、上下の辺は縦、左右の辺は横にだけ曲がる。
+struct EdgeBow: Codable, Sendable, Equatable {
+    var top = 0.0, right = 0.0, bottom = 0.0, left = 0.0
+
+    var isFinite: Bool { top.isFinite && right.isFinite && bottom.isFinite && left.isFinite }
+}
+
+/// 四隅・四辺・中央・各ボタンの調整で決まる盤面の形。
 ///
-/// 単位正方形 (u, v) を四隅の双一次補間で写し、中央のずれ (bulge) を縁で 0・中央で 1 になる山で足す。
-/// 縁の位置は四隅だけで、中のふくらみは中央だけで決まる。
+/// 単位正方形 (u, v) を四隅の双一次補間で写し、四辺の反りを放物線で、中央のずれ (bulge) を縁で 0・中央で 1 になる山で足す。
+/// 縁の位置は四隅と反りだけで、中のふくらみは中央だけで決まる。
 public struct BoardShape: Codable, Sendable, Equatable {
     public static let heightRange = 0.7...1.55
     /// 盤面がどこでもこの面積比より潰れない (裏返らない) ようにする。
@@ -86,7 +93,9 @@ public struct BoardShape: Codable, Sendable, Equatable {
     public private(set) var topRight = BoardPoint(1, 0)
     public private(set) var bottomRight = BoardPoint(1, 1)
     public private(set) var bottomLeft = BoardPoint(0, 1)
-    /// 四隅の平均から中央ハンドルまでのずれ。四隅を動かすと中央もついてくる。
+    /// 四辺が真っすぐなら nil。反りのない頃の保存データも読めるように省略可能にしている。
+    private var bow: EdgeBow?
+    /// 四隅と四辺で決まる中央から、中央ハンドルまでのずれ。四隅や四辺を動かすと中央もついてくる。
     public private(set) var bulge = BoardPoint(0, 0)
     public private(set) var heightScale = 1.0
     public private(set) var keys: [String: KeyAdjustment] = [:]
@@ -114,10 +123,10 @@ public struct BoardShape: Codable, Sendable, Equatable {
         case .bottomRight: bottomRight
         case .bottomLeft: bottomLeft
         case .center: map(0.5, 0.5)
-        case .top: (topLeft + topRight) * 0.5
-        case .right: (topRight + bottomRight) * 0.5
-        case .bottom: (bottomLeft + bottomRight) * 0.5
-        case .left: (topLeft + bottomLeft) * 0.5
+        case .top: map(0.5, 0)
+        case .right: map(1, 0.5)
+        case .bottom: map(0.5, 1)
+        case .left: map(0, 0.5)
         }
     }
 
@@ -149,12 +158,34 @@ public struct BoardShape: Codable, Sendable, Equatable {
         case .topRight: topRight = p
         case .bottomRight: bottomRight = p
         case .bottomLeft: bottomLeft = p
-        case .center: bulge = p - (topLeft + topRight + bottomRight + bottomLeft) * 0.25
-        case .top: slide(\.topLeft, \.topRight, by: p - position(of: .top))
-        case .right: slide(\.topRight, \.bottomRight, by: p - position(of: .right))
-        case .bottom: slide(\.bottomLeft, \.bottomRight, by: p - position(of: .bottom))
-        case .left: slide(\.topLeft, \.bottomLeft, by: p - position(of: .left))
+        case .center: bulge = bulge + p - map(0.5, 0.5)
+        // 辺に沿った動きは両端を滑らせ、直角の動きは辺を曲げる
+        case .top:
+            let d = p - position(of: .top)
+            slide(\.topLeft, \.topRight, by: BoardPoint(d.x, 0))
+            bend(\.top, by: d.y)
+        case .right:
+            let d = p - position(of: .right)
+            slide(\.topRight, \.bottomRight, by: BoardPoint(0, d.y))
+            bend(\.right, by: d.x)
+        case .bottom:
+            let d = p - position(of: .bottom)
+            slide(\.bottomLeft, \.bottomRight, by: BoardPoint(d.x, 0))
+            bend(\.bottom, by: d.y)
+        case .left:
+            let d = p - position(of: .left)
+            slide(\.topLeft, \.bottomLeft, by: BoardPoint(0, d.y))
+            bend(\.left, by: d.x)
         }
+    }
+
+    /// 真っすぐに近ければ、ちょうど真っすぐにする。
+    private mutating func bend(_ edge: WritableKeyPath<EdgeBow, Double>, by d: Double) {
+        guard d != 0 else { return }
+        var next = bow ?? EdgeBow()
+        next[keyPath: edge] += d
+        if abs(next[keyPath: edge]) < 0.02 { next[keyPath: edge] = 0 }
+        bow = next == EdgeBow() ? nil : next
     }
 
     /// 辺の両端を同じだけ動かす。入力エリアの縁に当たった端はそこで止まり、もう一方だけが動く。
@@ -238,15 +269,26 @@ public struct BoardShape: Codable, Sendable, Equatable {
     public func map(_ u: Double, _ v: Double) -> BoardPoint {
         let top = topLeft * (1 - u) + topRight * u
         let bottom = bottomLeft * (1 - u) + bottomRight * u
-        return top * (1 - v) + bottom * v + bulge * (16 * u * (1 - u) * v * (1 - v))
+        var p = top * (1 - v) + bottom * v + bulge * (16 * u * (1 - u) * v * (1 - v))
+        if let bow {
+            p.x += 4 * v * (1 - v) * (bow.left * (1 - u) + bow.right * u)
+            p.y += 4 * u * (1 - u) * (bow.top * (1 - v) + bow.bottom * v)
+        }
+        return p
     }
 
     /// map の偏微分。
     func derivatives(_ u: Double, _ v: Double) -> (du: BoardPoint, dv: BoardPoint) {
-        let du = (topRight - topLeft) * (1 - v) + (bottomRight - bottomLeft) * v
+        var du = (topRight - topLeft) * (1 - v) + (bottomRight - bottomLeft) * v
             + bulge * (16 * (1 - 2 * u) * v * (1 - v))
-        let dv = (bottomLeft - topLeft) * (1 - u) + (bottomRight - topRight) * u
+        var dv = (bottomLeft - topLeft) * (1 - u) + (bottomRight - topRight) * u
             + bulge * (16 * u * (1 - u) * (1 - 2 * v))
+        if let bow {
+            du.x += 4 * v * (1 - v) * (bow.right - bow.left)
+            du.y += 4 * (1 - 2 * u) * (bow.top * (1 - v) + bow.bottom * v)
+            dv.x += 4 * (1 - 2 * v) * (bow.left * (1 - u) + bow.right * u)
+            dv.y += 4 * u * (1 - u) * (bow.bottom - bow.top)
+        }
         return (du, dv)
     }
 
@@ -278,7 +320,7 @@ public struct BoardShape: Codable, Sendable, Equatable {
 
     /// 裏返り・潰れ・はみ出しがないか。
     var isUsable: Bool {
-        guard [topLeft, topRight, bottomRight, bottomLeft, bulge].allSatisfy(\.isFinite) else { return false }
+        guard [topLeft, topRight, bottomRight, bottomLeft, bulge].allSatisfy(\.isFinite), bow?.isFinite ?? true else { return false }
         for i in 0...12 {
             for j in 0...12 {
                 let (u, v) = (Double(i) / 12, Double(j) / 12)

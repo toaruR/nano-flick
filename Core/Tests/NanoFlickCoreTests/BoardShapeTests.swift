@@ -19,6 +19,19 @@ struct BoardShapeTests {
         return s
     }
 
+    /// 四辺とも曲げた形。
+    private var curved: BoardShape {
+        var s = BoardShape()
+        s.move(.topLeft, to: BoardPoint(0.2, 0.2))
+        s.move(.topRight, to: BoardPoint(0.9, 0.15))
+        s.move(.top, to: BoardPoint(0.55, 0.05))
+        s.move(.right, to: BoardPoint(0.98, 0.575))
+        s.move(.bottom, to: BoardPoint(0.5, 0.9))
+        s.move(.left, to: BoardPoint(0.05, 0.6))
+        s.move(.center, to: BoardPoint(0.5, 0.55))
+        return s
+    }
+
     @Test("5 点は指定した位置に来る")
     func handlesLandWherePlaced() {
         let s = warped
@@ -40,18 +53,17 @@ struct BoardShapeTests {
 
     @Test("逆写像で元に戻る")
     func unmapInvertsMap() {
-        let s = warped
-        for u in stride(from: 0.0, through: 1, by: 0.125) {
+        for s in [warped, curved] { for u in stride(from: 0.0, through: 1, by: 0.125) {
             for v in stride(from: 0.0, through: 1, by: 0.125) {
                 #expect(close(s.unmap(s.map(u, v)), BoardPoint(u, v)))
             }
-        }
+        } }
     }
 
     @Test("どのハンドルをどこへ引いても、使える形のまま止まる")
     func neverFolds() {
         for handle in BoardHandle.allCases {
-            for start in [BoardShape(), warped] {
+            for start in [BoardShape(), warped, curved] {
                 for x in stride(from: -0.5, through: 1.5, by: 0.25) {
                     for y in stride(from: -0.5, through: 1.5, by: 0.25) {
                         var s = start
@@ -99,6 +111,40 @@ struct BoardShapeTests {
         #expect(close(s.topLeft, BoardPoint(0.2, 0)) && close(s.topRight, BoardPoint(1, 0)))
         s.move(.left, to: BoardPoint(0.1, 0.7))
         #expect(s.isUsable)
+    }
+
+    @Test("辺を直角に引くと、両端を動かさずに曲がる")
+    func edgesBend() {
+        var s = BoardShape()
+        s.move(.bottom, to: BoardPoint(0.5, 0.8))
+        #expect(close(s.position(of: .bottom), BoardPoint(0.5, 0.8)))
+        #expect(s.bottomLeft == BoardPoint(0, 1) && s.bottomRight == BoardPoint(1, 1))
+        #expect(close(s.map(0.25, 1), BoardPoint(0.25, 0.85))) // 放物線
+        #expect(close(s.map(0.5, 0), BoardPoint(0.5, 0))) // 向かいの辺は動かない
+        #expect(BoardShape.decode(s.encoded()) == s)
+        // 真っすぐの近くまで戻せば、ちょうど元の形になる
+        s.move(.bottom, to: BoardPoint(0.5, 0.99))
+        #expect(s == BoardShape())
+
+        let c = curved
+        #expect(close(c.position(of: .top), BoardPoint(0.55, 0.05)))
+        #expect(close(c.position(of: .left), BoardPoint(0.05, 0.6)))
+        #expect(close(c.position(of: .center), BoardPoint(0.5, 0.55)))
+        // 数値微分と一致する
+        for u in [0.1, 0.5, 0.8] {
+            for v in [0.2, 0.5, 0.9] {
+                let (du, dv) = c.derivatives(u, v), h = 1e-5
+                #expect(close((c.map(u + h, v) - c.map(u - h, v)) * (0.5 / h), du, 1e-6))
+                #expect(close((c.map(u, v + h) - c.map(u, v - h)) * (0.5 / h), dv, 1e-6))
+            }
+        }
+    }
+
+    @Test("反りのない版の保存データも読める")
+    func readsShapesWithoutBow() {
+        let old = #"{"topLeft":{"x":0.2,"y":0},"topRight":{"x":1,"y":0},"bottomRight":{"x":1,"y":1},"bottomLeft":{"x":0,"y":1},"bulge":{"x":0,"y":0},"heightScale":1.2,"keys":{}}"#
+        let s = BoardShape.decode(Data(old.utf8))
+        #expect(s.topLeft == BoardPoint(0.2, 0) && s.heightScale == 1.2)
     }
 
     @Test("ボタンを枠の外に置ける。盤面を変形しても動かず、押せる")
@@ -158,7 +204,8 @@ struct BoardShapeTests {
 
     @Test("変形・移動・拡大後も、ボタンの中心を押せばそのボタンになる")
     func hitTesting() {
-        var s = warped
+      for start in [warped, curved] {
+        var s = start
         s.setAdjustment(KeyAdjustment(dx: 0.03, dy: 0.02, scale: 0.8), for: "key4")
         for id in LayoutId.allCases {
             let keys = Layouts.keys(id, needsGlobe: true, isComposing: false, enterLabel: "改行").map { (slot: $0.slot, rect: $0.rect) }
@@ -167,6 +214,7 @@ struct BoardShapeTests {
             // 盤面の外の余白は反応しない
             #expect(g.slot(at: BoardPoint(0, 0)) == nil)
         }
+      }
         // 標準の形では隙間に落ちた指もどれかのボタンになる
         let keys = Layouts.keys(.kana, needsGlobe: true, isComposing: false, enterLabel: "改行").map { (slot: $0.slot, rect: $0.rect) }
         let g = BoardGeometry(shape: BoardShape(), slots: keys, width: 390, height: 230)

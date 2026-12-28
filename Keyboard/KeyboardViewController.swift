@@ -24,7 +24,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     // 盤面の調整。形は縦と横で別に、キーボード自身の領域に保存する
     private var isLandscape = false
     private var shape = BoardShape()
-    private var adjusting: BoardEditTarget?
+    private var adjusting: BoardEditTarget? { didSet { if adjusting != oldValue { updateHeight() } } }
     private var selectedSlot: String?
     private var undoStack: [BoardShape] = []
     /// 高さを引き始めたときの、指からキーボードの下端までの距離と、高さの倍率。
@@ -134,12 +134,14 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         super.viewDidLayoutSubviews()
         if isLandscape != screenIsLandscape { turn() }
         updateHeight()
-        background.frame = view.bounds
-        let area = view.bounds.inset(by: UIEdgeInsets(top: 0, left: view.safeAreaInsets.left, bottom: 0, right: view.safeAreaInsets.right))
-        bar.frame = CGRect(x: area.minX, y: 0, width: area.width, height: Self.barHeight)
+        // 枠が中身より高いとき (調整中など) は下に寄せる
+        let content = CGRect(x: 0, y: view.bounds.height - contentHeight, width: view.bounds.width, height: contentHeight)
+        background.frame = content
+        let area = content.inset(by: UIEdgeInsets(top: 0, left: view.safeAreaInsets.left, bottom: 0, right: view.safeAreaInsets.right))
+        bar.frame = CGRect(x: area.minX, y: area.minY, width: area.width, height: Self.barHeight)
         adjustBar.frame = bar.frame
-        panel.frame = CGRect(x: area.minX, y: Self.barHeight, width: area.width, height: max(0, area.height - Self.barHeight - 3))
-        board.frame = CGRect(x: area.minX + 3, y: Self.barHeight, width: area.width - 6, height: max(0, area.height - Self.barHeight - 3))
+        panel.frame = CGRect(x: area.minX, y: area.minY + Self.barHeight, width: area.width, height: max(0, area.height - Self.barHeight - 3))
+        board.frame = CGRect(x: area.minX + 3, y: area.minY + Self.barHeight, width: area.width - 6, height: max(0, area.height - Self.barHeight - 3))
     }
 
     override func didReceiveMemoryWarning() {
@@ -176,8 +178,18 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         adjustBar.backgroundColor = color
     }
 
+    /// 中身 (候補の帯と盤面) の高さ。
+    private var contentHeight: CGFloat {
+        min(view.bounds.height, CGFloat(KeyboardSize.height(landscape: isLandscape, scale: shape.heightScale)))
+    }
+
+    /// キーボードの枠の高さを決める。
+    ///
+    /// 枠の高さを変えると、iOS は指の動きを 0.5 秒ほど止め、座標の基準もずらす。
+    /// 調整中は枠を最大にしたままにして、中身の高さだけを変えることで、指に滑らかについてくるようにする。
     private func updateHeight() {
-        let value = CGFloat(KeyboardSize.height(landscape: isLandscape, scale: shape.heightScale))
+        let scale = adjusting == nil ? shape.heightScale : BoardShape.heightRange.upperBound
+        let value = CGFloat(KeyboardSize.height(landscape: isLandscape, scale: scale))
         if let height {
             if height.constant != value { height.constant = value }
         } else {
@@ -319,7 +331,6 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
     }
 
-    /// 高さを変えると上端が動くので、動かない下端からの距離で測る。
     private func dragHeight(_ gesture: UIPanGestureRecognizer) {
         let distance = view.bounds.height - gesture.location(in: view).y
         switch gesture.state {
@@ -329,7 +340,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         case .changed:
             guard let heightDrag else { return }
             shape.setHeightScale(heightDrag.scale + Double(distance - heightDrag.distance) / KeyboardSize.board(landscape: isLandscape))
-            updateHeight()
+            view.setNeedsLayout()
             refresh()
         default:
             heightDrag = nil
@@ -353,7 +364,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private func apply(_ next: BoardShape) {
         shape = next
         saveShape()
-        updateHeight()
+        view.setNeedsLayout()
         refresh()
     }
 

@@ -195,7 +195,7 @@ private final class KeyCapView: UIView {
     }
 }
 
-/// 調整中に重ねる枠線と 9 つのハンドル。四隅と中央は丸、辺ごと動かす四辺は小さなひし形。
+/// 調整中に重ねる枠線と 9 つのハンドル。四隅と中央は丸、四辺は小さなひし形。
 private final class BoardHandlesView: UIView {
     /// 画面の端はシステムのジェスチャーに取られやすく、指も届きにくいので、丸はこれより内側に描く。
     private static let inset: CGFloat = 26
@@ -336,6 +336,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         let offset: CGPoint
         /// つかんだときの形。
         let origin: BoardShape
+        /// 四辺のハンドルを横に動かしているか。動かし始めの向きで決め、曲げるのと滑らせるのを混ぜない。
+        var isHorizontal = false
         var moved = false
     }
 
@@ -570,13 +572,19 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         guard var current = drag, bounds.width > 0, bounds.height > 0 else { return }
         if !current.moved {
             // 選ぶだけのタップで位置がずれないようにする
-            guard hypot(point.x - current.start.x, point.y - current.start.y) >= 4 else { return }
+            let dx = abs(point.x - current.start.x), dy = abs(point.y - current.start.y)
+            var slack: CGFloat = 4
+            if case .handle(let handle) = current.target, handle.isEdge { slack = 8 } // 向きを見分けられるまで待つ
+            guard hypot(dx, dy) >= slack else { return }
             current.moved = true
+            current.isHorizontal = dx > dy
             drag = current
             onEditBegan?()
         }
         var point = point
-        if case .handle(let handle) = current.target, handle.isEdge { point = straightened(point, from: current.start, handle) }
+        if case .handle(let handle) = current.target, handle.isEdge {
+            if current.isHorizontal { point.y = current.start.y } else { point.x = current.start.x }
+        }
         let target = BoardPoint(
             Double((point.x + current.offset.x) / bounds.width),
             Double((point.y + current.offset.y) / bounds.height)
@@ -590,16 +598,6 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         case .key(let key): next.moveKey(key.slot, base: key.rect, to: target)
         }
         onEditChanged?(next)
-    }
-
-    /// 辺に沿って滑らせている間、少しの手ぶれで辺の間隔が変わらないようにする。
-    private func straightened(_ point: CGPoint, from start: CGPoint, _ handle: BoardHandle) -> CGPoint {
-        func damped(_ value: CGFloat, _ origin: CGFloat) -> CGFloat {
-            let d = value - origin, slack: CGFloat = 12
-            return abs(d) <= slack ? origin : value - (d > 0 ? slack : -slack)
-        }
-        return handle == .top || handle == .bottom
-            ? CGPoint(x: point.x, y: damped(point.y, start.y)) : CGPoint(x: damped(point.x, start.x), y: point.y)
     }
 
     private func endDrag() {
