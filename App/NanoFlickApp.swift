@@ -42,7 +42,7 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("テナリフリック")
-            .onChange(of: image.reopenRequests) { _ in reopenKeyboard() }
+            .onChange(of: image.reopenRequests) { reopenKeyboard() }
         }
     }
 

@@ -341,13 +341,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         RecentSymbols(UserDefaults.standard.stringArray(forKey: "recent.\(kind.rawValue)") ?? [])
     }
 
-    /// この端末で出せる絵文字の版。
-    private static var emojiVersion: Double {
-        if #available(iOS 18.4, *) { return 16 }
-        if #available(iOS 17.4, *) { return 15.1 }
-        if #available(iOS 16.4, *) { return 15 }
-        return 14
-    }
+    /// iOS 26 で出せる絵文字の版。
+    private static let emojiVersion = 16.0
 
     private func openSymbols(_ kind: SymbolKind) {
         symbolKind = kind

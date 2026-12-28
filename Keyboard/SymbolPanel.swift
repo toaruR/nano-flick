@@ -106,6 +106,7 @@ final class SymbolPanel: UIView, UICollectionViewDataSource, UICollectionViewDel
         flow.minimumLineSpacing = 4
         flow.sectionInset = UIEdgeInsets(top: 2, left: 4, bottom: 10, right: 4)
         list.backgroundColor = .clear
+        list.hideEdgeEffects()
         list.dataSource = self
         list.delegate = self
         list.register(SymbolCell.self, forCellWithReuseIdentifier: SymbolCell.id)

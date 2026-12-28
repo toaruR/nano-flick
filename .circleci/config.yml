@@ -4,7 +4,7 @@ version: 2.1
 jobs:
   ipa:
     macos:
-      xcode: 16.4.0
+      xcode: 26.6.0
     resource_class: m4pro.medium
     environment:
       HOMEBREW_NO_AUTO_UPDATE: "1"

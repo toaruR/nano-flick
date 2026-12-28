@@ -10,6 +10,13 @@ struct CandidateState: Equatable {
     var pages = CandidatePages()
 }
 
+extension UIScrollView {
+    /// iOS 26 からは、端に近い中身をぼかす。帯は低く、全体がぼけて読めなくなるので使わない。
+    func hideEdgeEffects() {
+        for edge in [topEdgeEffect, leftEdgeEffect, bottomEdgeEffect, rightEdgeEffect] { edge.isHidden = true }
+    }
+}
+
 /// 候補 1 つ。
 private final class CandidateCell: UICollectionViewCell {
     static let id = "candidate"
@@ -77,6 +84,7 @@ final class CandidateList: UIView, UICollectionViewDataSource, UICollectionViewD
         flow.sectionInset = UIEdgeInsets(top: isGrid ? 2 : 0, left: 6, bottom: isGrid ? 2 : 0, right: 6)
         list.backgroundColor = .clear
         list.showsHorizontalScrollIndicator = false
+        list.hideEdgeEffects()
         list.dataSource = self
         list.delegate = self
         list.register(CandidateCell.self, forCellWithReuseIdentifier: CandidateCell.id)

@@ -40,6 +40,7 @@ final class EmojiView: UIView, WKScriptMessageHandler, WKNavigationDelegate {
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
         web.scrollView.showsHorizontalScrollIndicator = false
+        web.scrollView.hideEdgeEffects()
         web.navigationDelegate = self
         addSubview(web)
         self.web = web

@@ -47,12 +47,12 @@ sub('crates/mitsume-ggml/src/ffi.rs', '\nfn fill_candidate_list', '\npub(crate) 
 cm = 'crates/mitsume-ggml/cpp/CMakeLists.txt'
 sub(cm, 'set(GGML_NATIVE ON CACHE BOOL "" FORCE)',
     'set(GGML_NATIVE OFF CACHE BOOL "" FORCE)\nset(GGML_CPU_ARM_ARCH "armv8.4-a+dotprod+fp16" CACHE STRING "" FORCE)')
-sub(cm, 'target_compile_options(mitsume_ggml_bridge PRIVATE -O3)', 'target_compile_options(mitsume_ggml_bridge PRIVATE -O3 -mcpu=apple-a14)')
+sub(cm, 'target_compile_options(mitsume_ggml_bridge PRIVATE -O3)', 'target_compile_options(mitsume_ggml_bridge PRIVATE -O3 -mcpu=apple-a13)')
 sub('crates/mitsume-ggml/build.rs', '    if Command::new("ninja")', '''    let sim = env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim");
     cfg.arg("-DCMAKE_SYSTEM_NAME=iOS")
         .arg("-DCMAKE_SYSTEM_PROCESSOR=arm64")
         .arg("-DCMAKE_OSX_ARCHITECTURES=arm64")
-        .arg("-DCMAKE_OSX_DEPLOYMENT_TARGET=16.0")
+        .arg("-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0")
         .arg(format!("-DCMAKE_OSX_SYSROOT={}", if sim { "iphonesimulator" } else { "iphoneos" }));
     if Command::new("ninja")''')
 sub('crates/mitsume-core/src/math.rs', 'target_os = "macos"', 'target_vendor = "apple"')
@@ -68,7 +68,7 @@ fi
 TARGET=aarch64-apple-ios
 [[ -n "${SIM:-}" ]] && TARGET=aarch64-apple-ios-sim
 rustup target add "$TARGET"
-export IPHONEOS_DEPLOYMENT_TARGET=16.0
+export IPHONEOS_DEPLOYMENT_TARGET=26.0
 (cd "$E" && cargo rustc --release --locked -p mitsume-ggml --lib --crate-type staticlib --target "$TARGET")
 mkdir -p build/lib
 
