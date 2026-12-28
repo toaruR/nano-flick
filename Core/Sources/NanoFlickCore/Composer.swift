@@ -565,38 +565,27 @@ public final class Composer {
               now() - lastEdit > Self.releaseTime,
               // 1 回の削除で 1 文字ずつ確実に消せるものだけ
               shown.allSatisfy({ $0.unicodeScalars.count == 1 }) else { return }
-        // もうたたかれて表示が消えていても、出し直すと戻る。消して入れ直すと、前の文字まで消える
-        target.setMarked(shown, caret: shown.utf16.count)
-        target.unmark()
+        // 印を外しただけだと、アプリが欄を空にしても文字が残る (送信したあとなど)。空白を付けて確定し、別の瞬間に空白を消すと残らない。
+        // 分けて頼むと、iOS は順番を入れ替えて空白を前に入れることがあり、その間に送信されると文字が残る。必ず 1 回で入れる。
+        // 欄が空になるのとほぼ同時だと、この書き込みが文字を戻してしまう。1 回にすると減るが、なくならない。
+        // もうたたかれて表示が消えていても、これで戻る。
+        target.insert(shown + " ")
         loose = shown
+        (isCleaning, hasPad) = (true, true)
         lastEdit = now()
-        clean()
-    }
-
-    /// 印を外しただけだと、アプリが欄を空にしても文字が残る (送信したあとなど)。別の瞬間に普通の文字を書き換えると直る。
-    /// 終わりの字を消して戻すと、その間に送信されたときに字が欠けるので、空白を入れて消す。
-    private func clean() {
-        isCleaning = true
-        let id = requestId
+        let id = requestId, context = target.textBefore
         after(Self.cleanTime) { [weak self] in
             guard let self, isCleaning, requestId == id, !dropIfLost() else { return }
-            let context = target.textBefore
-            target.insert(" ")
-            hasPad = true
-            lastEdit = now()
-            after(Self.cleanTime) { [weak self] in
-                guard let self, isCleaning, requestId == id, !dropIfLost() else { return }
-                // カーソルが動いていたら、別の文字を消してしまう。文脈はまだ届いていないこともある
-                let before = target.textBefore
-                guard before == context || before.hasSuffix(" ") else {
-                    hasPad = false
-                    abandon()
-                    return
-                }
-                removePad()
-                isCleaning = false
-                lastEdit = now()
+            // カーソルが動いていたら、別の文字を消してしまう。文脈はまだ届いていないこともある
+            let before = target.textBefore
+            guard before == context || before.hasSuffix(" ") else {
+                hasPad = false
+                abandon()
+                return
             }
+            removePad()
+            isCleaning = false
+            lastEdit = now()
         }
     }
 

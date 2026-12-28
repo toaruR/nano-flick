@@ -538,25 +538,23 @@ final class ComposerTests {
         composer.dropIfLost()
         composer.releaseMark()
         runNext()
-        runNext()
         clock += 0.1
         composer.dropIfLost()
     }
 
-    /// 印を外したあと、別々の瞬間に空白を入れて消す。
-    @Test func releasedTextIsRewrittenInSeparateSteps() {
+    /// 空白を付けて 1 回で確定し、別の瞬間に空白を消す。分けて頼むと、順番が入れ替わったり、間の送信で文字が残ったりする。
+    @Test func releasedTextIsRewrittenAtOnce() {
         let composer = makeComposer()
         type("にほん", composer)
         clock += 1
         field.log = []
         composer.releaseMark()
-        #expect(field.log == ["mark 日本", "unmark"])
-        runNext()
+        #expect(field.log == ["insert 日本 "])
         #expect(field.text == "日本 ")
         composer.dropIfLost()
         #expect(composer.isComposing)
         runNext()
-        #expect(field.log == ["mark 日本", "unmark", "insert  ", "delete"] && field.text == "日本" && composer.isComposing)
+        #expect(field.log == ["insert 日本 ", "delete"] && field.text == "日本" && composer.isComposing)
     }
 
     /// iOS 27 は、未確定をたたくと知らせずに表示を消す。
@@ -576,7 +574,6 @@ final class ComposerTests {
         type("にほん", composer)
         clock += 1
         composer.releaseMark()
-        runNext()
         field.tap(2)
         runNext()
         #expect(field.text == "前の" && field.after == "文日本 " && !composer.isComposing)
@@ -588,7 +585,6 @@ final class ComposerTests {
         type("にほん", composer)
         clock += 1
         composer.releaseMark()
-        runNext()
         runNext()
         field.text = ""
         clock += 1
@@ -624,6 +620,8 @@ final class ComposerTests {
         for _ in 0..<steps { runNext() }
         field.text = ""
         while !waiting.isEmpty { runNext() }
+        clock += 1
+        composer.dropIfLost() // 書き換えのあとなら、定期の確認で気づく
         #expect(field.text == "" && !composer.isComposing)
         #expect(field.log.last == "unmark")
     }
