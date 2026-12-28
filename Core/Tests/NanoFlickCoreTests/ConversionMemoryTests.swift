@@ -41,6 +41,63 @@ struct ConversionMemoryTests {
         #expect(memory.replacingWords("箸で食べる", reading: "はしでたべる") == "橋で食べる")
     }
 
+    @Test func wordsArePredictedFromTheStartOfTheReading() {
+        let memory = ConversionMemory()
+        memory.use("がくしゅうもじれつ", as: "学習文字列", clauses: [Clause(length: 9, text: "学習文字列")])
+        func predict(_ reading: String, _ converted: String) -> [String] {
+            memory.predictions(for: reading, converted: converted).map(\.text)
+        }
+        #expect(predict("が", "が") == ["学習文字列"])
+        #expect(predict("か", "か") == ["学習文字列"]) // 濁点の前
+        #expect(predict("がく", "学") == ["学習文字列"])
+        #expect(predict("がくしゆ", "学しゆ") == ["学習文字列"]) // 「小」を押す前
+        #expect(predict("がくしゅうもじれつ", "学習文字列").isEmpty)
+        #expect(predict("がくせ", "学せ").isEmpty)
+        #expect(predict("これはがくしゅ", "これは学種") == ["これは学習文字列"])
+        #expect(predict("ははがくしゅ", "母学種").isEmpty) // 切れ目が決まらない
+        #expect(memory.text(for: "がくしゅうもじれつ") == nil)
+    }
+
+    @Test func sentencesAreKeptApartFromTheirClauses() {
+        let memory = ConversionMemory()
+        memory.use("きょうはいいてんきですね。", as: "今日はいい天気ですね。", clauses: [
+            Clause(length: 3, text: "今日"), Clause(length: 1, text: "は"), Clause(length: 2, text: "いい"),
+            Clause(length: 3, text: "天気"), Clause(length: 2, text: "です"), Clause(length: 2, text: "ね。"),
+        ])
+        func predict(_ reading: String) -> [String] { memory.predictions(for: reading, converted: reading).map(\.text) }
+        #expect(predict("き") == ["今日は", "今日"] && predict("きょ") == ["今日は", "今日"])
+        #expect(predict("きょう") == ["今日は", "今日はいい天気ですね"])
+        #expect(predict("て") == ["天気ですね", "天気"])
+        #expect(!memory.entries.contains { $0.text == "いい" }) // 打つ手間が減らない
+        // 続いた名詞は 1 つの語とみなす
+        memory.use("がくしゅうもじれつ", as: "学習文字列", clauses: [Clause(length: 5, text: "学習"), Clause(length: 4, text: "文字列")])
+        #expect(predict("が") == ["学習文字列", "学習"])
+        // 表記が違えば、文節は覚えない
+        memory.use("あれをみた", as: "アレを観た", clauses: [Clause(length: 2, text: "あれ"), Clause(length: 1, text: "を"), Clause(length: 2, text: "見た")])
+        #expect(predict("み").isEmpty && predict("あれを") == ["アレを観た"])
+    }
+
+    @Test func recentWordsComeFirstAndChoicesAreKept() {
+        let memory = ConversionMemory()
+        func use(_ reading: String, _ text: String) {
+            memory.use(reading, as: text, clauses: [Clause(length: reading.count, text: text)])
+        }
+        memory.learn("がくしゅう", as: "学修", insteadOf: "学習")
+        use("がくせい", "学生")
+        #expect(memory.predictions(for: "がく", converted: "学").map(\.text) == ["学生", "学修"])
+        use("がくしゅう", "学修")
+        #expect(memory.predictions(for: "がく", converted: "学").map(\.text) == ["学修", "学生"])
+        for i in 0...ConversionMemory.wordLimit { use("かきく", "語\(i)") }
+        #expect(memory.text(for: "がくしゅう") == "学修")
+        #expect(memory.entries.count == ConversionMemory.wordLimit + 1)
+        #expect(memory.predictions(for: "が", converted: "が").map(\.text) == ["学修"])
+    }
+
+    @Test func choicesSavedByOlderVersionsStillWork() {
+        let old = Data(#"[{"reading":"けんじ","text":"賢治","plain":"健二"}]"#.utf8)
+        #expect(ConversionMemory(old).text(for: "けんじ") == "賢治")
+    }
+
     @Test func partsOfOtherWordsAreLeftAlone() {
         let memory = ConversionMemory()
         memory.learn("とき", as: "とき", insteadOf: "時")

@@ -10,11 +10,32 @@ public final class ConversionMemory {
         let text: String
         /// 選ばれなかった、元の変換。文の中で置き換える場所を探すのに使う。
         let plain: String
+        /// false なら、選ばずに確定した語。予測にだけ使う。前の版で保存したものにはなく、どれも選んだ語。
+        var isChosen: Bool?
+        /// 2 つ以上の文節でできている。分からなければ nil。
+        var isSentence: Bool?
+
+        /// 分からないものは、読みの長さで決める。
+        var countsAsSentence: Bool { isSentence ?? (reading.count > 8) }
+    }
+
+    /// 読みの途中で出す、前に使った語。
+    struct Prediction: Equatable {
+        /// 今の未確定の全体と置き換える文字。
+        let text: String
+        let entry: Entry
     }
 
     static let limit = 1000
     /// これより長い読みは覚えない。同じ文をまた打つことは少なく、打った文章をなるべく残さないため。
     static let maxReading = 24
+    /// 選ばずに確定した語を覚える数。語と文は別々に数える。
+    static let wordLimit = 500
+    static let sentenceLimit = 300
+    /// 予測を出し始める読みの長さと、出す数。文は長くて場所を取るので、少し打ってから出す。
+    static let sentenceTyped = 3
+    static let maxWords = 3
+    static let maxSentences = 2
 
     /// 古い順。
     private(set) var entries: [Entry] = []
@@ -28,15 +49,134 @@ public final class ConversionMemory {
         entries = data.flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
     }
 
-    public func text(for reading: String) -> String? { entries.last { $0.reading == reading }?.text }
+    public func text(for reading: String) -> String? { entries.last { $0.reading == reading && $0.isChosen != false }?.text }
 
-    public func learn(_ reading: String, as text: String, insteadOf plain: String) {
+    public func learn(_ reading: String, as text: String, insteadOf plain: String, isSentence: Bool? = nil) {
         guard !reading.isEmpty, !text.isEmpty, reading.count <= Self.maxReading else { return }
         // 今選んだ表記を別の表記に変えてしまう古い記憶は、忘れる
         entries.removeAll { $0.reading == reading || Self.replace($0, in: text, reading: reading) != text }
-        entries.append(Entry(reading: reading, text: text, plain: plain))
-        entries.removeFirst(max(0, entries.count - Self.limit))
+        entries.append(Entry(reading: reading, text: text, plain: plain, isSentence: isSentence))
+        trim()
         save()
+    }
+
+    /// 確定した文字を、予測のために覚える。中の語と文節も 1 つずつ覚える。同じ読みの最初の候補は変えない。
+    /// `clauses` は同じ読みをエンジンが分けたもの。分けられなければ空。
+    func use(_ reading: String, as text: String, clauses: [Clause]) {
+        guard !text.isEmpty else { return }
+        var rest = Substring(reading), parts: [Part] = []
+        for clause in clauses {
+            let kana = String(rest.prefix(clause.length))
+            rest = rest.dropFirst(clause.length)
+            parts.append((kana, keepingKana(clause.text, reading: kana)))
+        }
+        let phrases = Self.phrases(parts)
+        // 別の候補を選んだときは、分けた表記が確定したものと違う。文節の数だけを使う
+        if parts.count > 1, parts.map(\.text).joined() == text {
+            for part in parts where !Self.isHiragana(part.text) { add(part.reading, part.text, isSentence: false) }
+            for phrase in phrases { add(phrase.reading, phrase.text, isSentence: false) }
+        }
+        add(reading, text, isSentence: parts.isEmpty ? nil : phrases.count > 1)
+        trim()
+        save()
+    }
+
+    /// また使った語を、いちばん新しいものにする。
+    func use(_ entry: Entry) {
+        entries.removeAll { $0.reading == entry.reading && $0.text == entry.text }
+        entries.append(entry)
+        save()
+    }
+
+    private typealias Part = (reading: String, text: String)
+
+    private static let particles: Set = ["は", "が", "を", "に", "へ", "と", "で", "も", "の", "や", "から", "まで", "より"]
+
+    /// エンジンは「学習|文字列|を|使い|ます」のように、文節より細かく分ける。
+    /// 助詞や語尾は前の語に付け、間に助詞のない漢字の語は 1 つにまとめる (「学習文字列を|使います」)。
+    private static func phrases(_ parts: [Part]) -> [Part] {
+        var phrases: [Part] = [], last = ""
+        for part in parts {
+            let isTail = isHiragana(part.text), isParticle = particles.contains(part.text) || part.text.allSatisfy(marks.contains)
+            if phrases.isEmpty || !isParticle && (particles.contains(last) || !isTail && isHiragana(last)) {
+                phrases.append(part)
+            } else {
+                phrases[phrases.count - 1].reading += part.reading
+                phrases[phrases.count - 1].text += part.text
+            }
+            last = part.text
+        }
+        return phrases
+    }
+
+    private static func isHiragana(_ text: String) -> Bool {
+        text.allSatisfy { ("ぁ"..."ゖ").contains($0) || $0 == "ー" || marks.contains($0) }
+    }
+
+    private static let marks = Set("、。！？…")
+
+    private func add(_ reading: String, _ text: String, isSentence: Bool?) {
+        if let i = entries.lastIndex(where: { $0.reading == reading && $0.text == text }) {
+            var entry = entries.remove(at: i)
+            entry.isSentence = isSentence ?? entry.isSentence
+            entries.append(entry)
+            return
+        }
+        // 終わりの句読点は、そのつど違うので外す
+        if let mark = reading.last, Self.marks.contains(mark), text.last == mark {
+            add(String(reading.dropLast()), String(text.dropLast()), isSentence: isSentence)
+            return
+        }
+        let entry = Entry(reading: reading, text: text, plain: text, isChosen: false, isSentence: isSentence)
+        guard Kana.isAllKana(reading.filter { !Self.marks.contains($0) }), reading.count <= Self.maxReading,
+              // 予測しても打つ手間が減らないもの
+              reading.count > (entry.countsAsSentence ? Self.sentenceTyped : 1), text != reading || reading.count > 3 else { return }
+        entries.append(entry)
+    }
+
+    /// 選んだもの、選ばずに確定した語、同じく文を別々に数え、古いものから忘れる。
+    private func trim() {
+        func kind(_ entry: Entry) -> Int { entry.isChosen != false ? 0 : entry.countsAsSentence ? 2 : 1 }
+        var extra = [-Self.limit, -Self.wordLimit, -Self.sentenceLimit]
+        for entry in entries { extra[kind(entry)] += 1 }
+        guard extra.contains(where: { $0 > 0 }) else { return }
+        entries.removeAll {
+            guard extra[kind($0)] > 0 else { return false }
+            extra[kind($0)] -= 1
+            return true
+        }
+    }
+
+    /// 打ちかけの読みで始まるものを、語、文の順に、それぞれ新しい順で返す。`converted` は今の読みの変換。
+    /// 全体のほかに、助詞などの後ろも打ちかけとみなす (「これはがくしゅ」→「これは学習文字列」)。
+    func predictions(for reading: String, converted: String) -> [Prediction] {
+        var found = matches(reading).map { Prediction(text: $0.text, entry: $0) }
+        for i in reading.indices.reversed() where Self.boundaries.contains(reading[i]) {
+            let mark = String(reading[i])
+            guard Self.onlyRange(of: mark, in: reading) != nil, let place = Self.onlyRange(of: mark, in: converted) else { continue }
+            let rest = matches(String(reading[reading.index(after: i)...]))
+            guard !rest.isEmpty else { continue }
+            found += rest.map { Prediction(text: converted[..<place.upperBound] + $0.text, entry: $0) }
+            break
+        }
+        var seen = Set<String>()
+        found = found.filter { seen.insert($0.text).inserted }
+        return Array(found.filter { !$0.entry.countsAsSentence }.prefix(Self.maxWords)
+            + found.filter(\.entry.countsAsSentence).prefix(Self.maxSentences))
+    }
+
+    /// 語と文節は 1 文字目から、文は `sentenceTyped` 文字目から。
+    private func matches(_ typed: String) -> [Entry] {
+        entries.reversed().filter {
+            typed.count >= ($0.countsAsSentence ? Self.sentenceTyped : 1) && Self.isStart(typed, of: $0.reading)
+        }
+    }
+
+    /// 最後の字は、「小゛゜」を押す前でも同じとみなす。濁点を付けるたびに予測が消えないようにする。
+    private static func isStart(_ typed: String, of reading: String) -> Bool {
+        guard typed.count < reading.count, reading.hasPrefix(typed.dropLast()), let last = typed.last else { return false }
+        let expected = reading[reading.index(reading.startIndex, offsetBy: typed.count - 1)]
+        return expected == last || Kana.base(of: expected)?.0 == last
     }
 
     public var isEmpty: Bool { entries.isEmpty }

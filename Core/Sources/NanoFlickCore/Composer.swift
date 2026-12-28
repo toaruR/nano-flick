@@ -49,6 +49,8 @@ public protocol ClauseEditing: AnyObject {
     /// 読み全体を 1 つとみなした候補をすべて返す。
     func allOptions(_ request: ConversionRequest, shown: String) -> [String]
     func closeClauses()
+    /// 確定した `shown` を文節に分ける。入力を待たせないように裏で行い、直している文節には触らない。できなければ空。
+    func splitClauses(_ request: ConversionRequest, shown: String, completion: @escaping @MainActor @Sendable ([Clause]) -> Void)
 }
 
 /// 打ったかなを溜めて変換し、未確定の文字と候補を管理する。UIKit に依存しない。
@@ -114,6 +116,10 @@ public final class Composer {
     private var plain = ""
     /// 候補のうち、変換エンジンが返した数。
     private var converted = 0
+    /// 読みの途中で出した、前に使った語。候補の 2 番目から並べる。
+    private var predictions: [ConversionMemory.Prediction] = []
+    /// 変換を待っている間に、前の読みの候補を選んだ。
+    private var isStaleChoice = false
     private var hasAll = false
     /// 直接打っている英単語と、その続きの候補。
     private var word = ""
@@ -265,7 +271,9 @@ public final class Composer {
             show(shown)
             return
         }
-        select(((selected ?? 0) + 1) % candidates.count)
+        // 「変換」は打った分だけを変換する。まだ打っていない字を含む予測は飛ばし、タップでだけ選ぶ
+        let next = ((selected ?? 0) + 1) % candidates.count
+        select(next == 1 ? (1 + predictions.count) % candidates.count : next)
     }
 
     /// 文節を直していれば、その文節までを確定し、残りは未確定のまま続ける。
@@ -311,6 +319,7 @@ public final class Composer {
         }
         guard candidates.indices.contains(index) else { return }
         // 変換を待っている間の候補は、今の読みのものではないので覚えない
+        isStaleChoice = isWaiting
         selected = isWaiting ? nil : index
         isWaiting = false
         shown = candidates[index]
@@ -556,27 +565,52 @@ public final class Composer {
 
     // MARK: - 前に選んだ表記
 
-    /// 自分で選んだ表記を覚える。選ばずに確定した変換は、文脈で変わるので覚えない。
+    /// 自分で選んだ表記を覚える。選ばずに確定した変換は、文脈で変わるので、予測のためにだけ覚える。
     private func learn() {
-        guard let memory else { return }
+        guard let memory, !isStaleChoice else { return }
         let kana = String(reading)
         if !clauses.isEmpty {
             let text = clauses.map(\.text).joined()
-            if text != plain { memory.learn(kana, as: text, insteadOf: plain) }
+            if text != plain { memory.learn(kana, as: text, insteadOf: plain, isSentence: clauses.count > 1) }
+            memory.use(kana, as: text, clauses: clauses)
             learnClauses(through: clauses.count - 1)
             return
         }
-        guard let selected else { return }
+        guard let selected else {
+            if !isWaiting, readingCaret == nil, let first = candidates.first, first == shown { use(kana, as: first) }
+            return
+        }
+        if selected > 0, selected <= predictions.count {
+            memory.use(predictions[selected - 1].entry)
+            return
+        }
         let text = candidates[selected]
         // 英訳や絵文字などの添えものは、次も先頭に出ると邪魔になる
         guard selected < converted || text == kana || text == Kana.katakana(kana) else { return }
         if selected > 0 || memory.text(for: kana) == text { memory.learn(kana, as: text, insteadOf: plain) }
+        use(kana, as: text)
+    }
+
+    /// 文節に分けて、予測のために覚える。
+    private func use(_ kana: String, as text: String) {
+        guard let memory else { return }
+        guard let editor, kana.count <= ConversionMemory.maxReading else {
+            memory.use(kana, as: text, clauses: [])
+            return
+        }
+        editor.splitClauses(ConversionRequest(id: requestId, context: context, reading: kana), shown: text) {
+            memory.use(kana, as: text, clauses: $0)
+        }
     }
 
     private func learnClauses(through last: Int) {
         for index in 0...last {
-            guard let plain = clauses[index].plain, plain != clauses[index].text else { continue }
-            memory?.learn(reading(of: index, in: clauses), as: clauses[index].text, insteadOf: plain)
+            let kana = reading(of: index, in: clauses), text = clauses[index].text
+            if let plain = clauses[index].plain, plain != text {
+                memory?.learn(kana, as: text, insteadOf: plain, isSentence: false)
+            } else {
+                memory?.use(kana, as: text, clauses: [Clause(length: kana.count, text: text)])
+            }
         }
     }
 
@@ -673,6 +707,9 @@ public final class Composer {
         candidates = first + extras(kana, results).filter { seen.insert($0).inserted }
         candidates.insert(contentsOf: found, at: 1)
         if !results.isEmpty { converted += found.count }
+        predictions = results.isEmpty ? [] : (memory?.predictions(for: kana, converted: results[0]) ?? []).filter { !candidates.contains($0.text) }
+        candidates.insert(contentsOf: predictions.map(\.text), at: 1)
+        converted += predictions.count
         if showing, shown != candidates[0] { show(candidates[0]) } else { shown = candidates[0] }
         onUpdate?()
     }
@@ -695,6 +732,8 @@ public final class Composer {
         reading = []
         candidates = []
         converted = 0
+        predictions = []
+        isStaleChoice = false
         plain = ""
         hasAll = false
         selected = nil

@@ -51,6 +51,12 @@ final class FakeEditor: ClauseEditing {
     func clauseOptions(_ index: Int) -> [String] { [clauses()[index].text, "別", "他"] }
     func allOptions(_ request: ConversionRequest, shown: String) -> [String] { ["日本", "弐本", "🗾"] }
     func closeClauses() { isOpen = false }
+    /// 語にするか、`split` で決めた文節にする。
+    var split: [String: [Clause]] = [:]
+    func splitClauses(_ request: ConversionRequest, shown: String, completion: @escaping @MainActor @Sendable ([Clause]) -> Void) {
+        let result = split[request.reading] ?? [Clause(length: request.reading.count, text: shown)]
+        MainActor.assumeIsolated { completion(result) }
+    }
 }
 
 @MainActor
@@ -193,6 +199,55 @@ final class ComposerTests {
         type("にほ", composer)
         composer.type("ん")
         composer.choose(1) // 「にほ」の候補
+        #expect(memory.text(for: "にほん") == nil && memory.text(for: "にほ") == nil)
+        #expect(memory.entries.map(\.text) == ["日本"]) // 予測のためにだけ覚える
+    }
+
+    @Test func usedWordsAreOfferedBeforeTheReadingIsFinished() {
+        let composer = makeComposer()
+        type("がっこう", composer)
+        composer.enter()
+        type("が", composer) // 語は 1 文字目から
+        #expect(field.marked == "<が>") // 打っている間の表示は変えない
+        #expect(composer.candidates[1] == "学校")
+        composer.space() // 「変換」は予測を飛ばす
+        #expect(field.marked == "が")
+        composer.delete()
+        composer.choose(1)
+        #expect(field.text == "学校学校")
+        #expect(memory.text(for: "が") == nil && memory.entries.count == 1)
+    }
+
+    @Test func sentencesAreOfferedFromTheThirdKana() {
+        editor.split["わたしはに"] = [Clause(length: 3, text: "私"), Clause(length: 1, text: "は"), Clause(length: 1, text: "二")]
+        let composer = makeComposer()
+        type("わたしはに", composer)
+        composer.enter()
+        type("わ", composer)
+        #expect(composer.candidates[1...2] == ["私は", "私"]) // 文節と語は 1 文字目から
+        #expect(!composer.candidates.contains("私は二"))
+        type("た", composer)
+        #expect(!composer.candidates.contains("私は二"))
+        type("し", composer)
+        #expect(composer.candidates.contains("私は二"))
+    }
+
+    @Test func finishedWordsAreNotOfferedTwice() {
+        let composer = makeComposer()
+        type("がっこう", composer)
+        composer.enter()
+        type("がっこう", composer)
+        #expect(composer.candidates.filter { $0 == "学校" }.count == 1)
+        composer.loadAll()
+        #expect(composer.candidates[0] == "学校")
+    }
+
+    @Test func wordChosenWhileWaitingIsNotRemembered() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.type("に")
+        composer.choose(0) // 「にほん」の候補
+        #expect(field.text == "日本")
         #expect(memory.entries.isEmpty)
     }
 

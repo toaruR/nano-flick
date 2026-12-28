@@ -107,6 +107,33 @@ func run() throws {
         remembering.enter()
     }
 
+    // 予測。文節に分けて覚えるのは裏で進むので、届くまで待つ
+    let predicting = Composer(target: field, converter: .init(
+        start: { _ in },
+        wait: { engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
+    ), editor: engine, memory: ConversionMemory())
+    func offered(_ reading: String) -> [String] {
+        field.text = ""
+        predicting.enterField()
+        for c in reading { predicting.type(c) }
+        predicting.settle()
+        return predicting.candidates
+    }
+    for reading in ["がくしゅうもじれつ", "きょうはかいぎがあります", "おつかれさまです", "とうきょうとっきょきょかきょく"] {
+        _ = offered(reading)
+        let start = DispatchTime.now()
+        predicting.moveClause(by: 1)
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
+        print("     文節:", predicting.clauses.map { $0.text }.joined(separator: "|"), String(format: "%.1fms", ms))
+        predicting.delete()
+        predicting.commit()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    }
+    for typed in ["が", "がくし", "これはがくし", "か", "きょ", "きょう", "お", "おつか", "と", "とうき"] {
+        print("     予測:", typed, "→", offered(typed).prefix(6).joined(separator: " / "))
+    }
+    predicting.commit()
+
     // 辞書
     if dictionaries != nil {
         for (reading, wanted) in [("りんご", "apple"), ("にほん", "🇯🇵"), ("えがお", "😻"), ("にこにこ", "😊"), ("ごんべんにふるとり", "誰"),

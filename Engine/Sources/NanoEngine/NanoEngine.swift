@@ -132,14 +132,26 @@ extension NanoEngine: ClauseEditing {
         queue.async { [self] in free() }
     }
 
+    public func splitClauses(_ request: ConversionRequest, shown: String, completion: @escaping @MainActor @Sendable ([Clause]) -> Void) {
+        queue.async { [self] in
+            let opened = runtime.flatMap { nano_clauses_open($0, request.context, request.reading, shown) }
+            let result = opened.map(Self.list) ?? []
+            nano_clauses_free(opened)
+            Task { @MainActor in completion(result) }
+        }
+    }
+
     private func free() {
         nano_clauses_free(clauses)
         clauses = nil
     }
 
     private func list() -> [Clause]? {
-        guard let clauses else { return nil }
-        return (0..<nano_clauses_count(clauses)).map { index in
+        clauses.map(Self.list)
+    }
+
+    private static func list(_ clauses: OpaquePointer) -> [Clause] {
+        (0..<nano_clauses_count(clauses)).map { index in
             let text = nano_clauses_text(clauses, index)
             defer { nano_string_free(text) }
             return Clause(length: nano_clauses_length(clauses, index), text: text.map { String(cString: $0) } ?? "")
