@@ -4,8 +4,10 @@
 
 iPhone 用の 12 キーフリックキーボード。変換には、小さな AI 変換モデル [mitsume-v1-nano](https://huggingface.co/sizumita/mitsume-v1-nano) を使う。変換は端末の中だけで行い、通信はしない。フルアクセスは、背景画像と、アプリの「キーボードの設定」（音、振動、学習の消去など）を使うときだけ要る。
 
-<img src="docs/assets/board-shaping.gif" width="400" alt="四隅と四辺を引いて盤面を変形し、左の列のキーを枠の外へ動かす様子">
-<img src="docs/assets/board-shaped.png" width="400" alt="変形したあとの盤面">
+<table><tr>
+<td width="50%"><img src="docs/assets/board-shaping.gif" alt="四隅と四辺を引いて盤面を変形し、左の列のキーを枠の外へ動かす様子"></td>
+<td width="50%"><img src="docs/assets/board-shaped.png" alt="変形したあとの盤面"></td>
+</tr></table>
 
 コードの中の名前、バンドル ID、`.ipa` のファイル名は、開発時の名前 `NanoFlick` のままにしている。
 
