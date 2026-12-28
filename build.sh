@@ -93,6 +93,7 @@ xcodebuild -project NanoFlick.xcodeproj -scheme NanoFlick -configuration Release
   -destination 'generic/platform=iOS' -derivedDataPath build/dd ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build | tail -60
 APP=build/dd/Build/Products/Release-iphoneos/NanoFlick.app
 test -s "$APP/PlugIns/Keyboard.appex/model/lexicon.dict"
+test -s "$APP/Assets.car"
 test -s "$APP/Licenses/mozc.txt"
 test -s "$APP/PlugIns/Keyboard.appex/Dictionaries/jmdict.mdict"
 test -s "$APP/PlugIns/Keyboard.appex/Dictionaries/translations.tsv"

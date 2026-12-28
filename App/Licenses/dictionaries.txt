@@ -1,7 +1,7 @@
-NanoFlick の辞書は、次のデータから必要な部分を抜き出し、並べ替えて作ったものです。
+テナリフリックの辞書は、次のデータから必要な部分を抜き出し、並べ替えて作ったものです。
 作った辞書と、作るための道具は https://github.com/toaruR/nano-flick の
 Dictionaries/ と tools/make-dictionaries.py にあります。
-どのデータの提供元も、NanoFlick を推奨、保証するものではありません。
+どのデータの提供元も、テナリフリックを推奨、保証するものではありません。
 
 ■ CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja)
 作った辞書も同じ CC BY-SA 4.0 で提供します。

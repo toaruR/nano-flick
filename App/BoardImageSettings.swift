@@ -111,7 +111,7 @@ struct BoardImageSection: View {
             Button("キーボードへ送り直す") { settings.send() }
                 .disabled(settings.isSaving)
             if settings.sent {
-                Text("送りました。10 分以内に NanoFlick のキーボードを開くと変わります。").font(.footnote).foregroundStyle(.secondary)
+                Text("送りました。10 分以内にテナリフリックのキーボードを開くと変わります。").font(.footnote).foregroundStyle(.secondary)
             }
             if let error = settings.errorMessage {
                 Text(error).font(.footnote).foregroundStyle(.red)
@@ -119,7 +119,7 @@ struct BoardImageSection: View {
         } header: {
             Text("盤面の背景画像")
         } footer: {
-            Text("背景画像を使うときだけ、設定で NanoFlick の「フルアクセスを許可」をオンにしてください。画像はクリップボードを通してキーボードに渡すので、クリップボードの中身が置き換わります。メモリが足りないときは、粗い画像にするか、画像なしで表示します。")
+            Text("背景画像を使うときだけ、設定でテナリフリックの「フルアクセスを許可」をオンにしてください。画像はクリップボードを通してキーボードに渡すので、クリップボードの中身が置き換わります。メモリが足りないときは、粗い画像にするか、画像なしで表示します。")
         }
         .onChange(of: picked) { item in
             guard let item else { return }

@@ -31,8 +31,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.nanoflick.ios
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: NanoFlick
+        INFOPLIST_KEY_CFBundleDisplayName: テナリフリック
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - target: Keyboard
         embed: true

@@ -21,7 +21,7 @@ final class KeyboardUITests: XCTestCase {
             let globe = app.buttons["Next keyboard"].exists ? app.buttons["Next keyboard"] : app.buttons["次のキーボード"]
             if globe.exists { globe.tap() } else { app.terminate(); app.launch(); field.tap() }
         }
-        XCTAssertTrue(key("盤面を調整").exists, "NanoFlick のキーボードが出ない: " + app.debugDescription)
+        XCTAssertTrue(key("盤面を調整").exists, "テナリフリックのキーボードが出ない: " + app.debugDescription)
         let ready = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "メモリ")).firstMatch
         XCTAssertTrue(ready.waitForExistence(timeout: 60), "変換が始まらない")
     }

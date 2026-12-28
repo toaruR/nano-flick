@@ -13,7 +13,7 @@ struct FieldTrace {
     }
 
     var report: String {
-        "NanoFlick \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") / "
+        "テナリフリック \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") / "
             + ProcessInfo.processInfo.operatingSystemVersionString + "\n" + lines.joined(separator: " | ")
     }
 }

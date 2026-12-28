@@ -1,6 +1,10 @@
-# NanoFlick（試作・仮の名前）
+<img src="art/icon.svg" width="128" alt="">
+
+# テナリフリック
 
 iPhone 用の 12 キーフリックキーボード。変換には、小さな AI 変換モデル [mitsume-v1-nano](https://huggingface.co/sizumita/mitsume-v1-nano) を使う。変換は端末の中だけで行い、通信はしない。フルアクセスは、背景画像を使うときだけ要る。
+
+コードの中の名前、バンドル ID、`.ipa` のファイル名は、開発時の名前 `NanoFlick` のままにしている。
 
 ## できること
 
@@ -39,6 +43,7 @@ iPhone 用の 12 キーフリックキーボード。変換には、小さな AI
 | `Keyboard/` | キーボード本体と調整画面 |
 | `Dictionaries/` | 配布元のデータから `tools/make-dictionaries.py` で作った辞書 |
 | `App/` | 案内のアプリ、背景画像の設定、ライセンスの表示 |
+| `art/` | アイコンの元の絵。`python tools/make-icon.py` で `App/Assets.xcassets` の PNG にする |
 
 ## 確かめ方
 
