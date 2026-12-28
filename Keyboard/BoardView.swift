@@ -195,7 +195,7 @@ private final class KeyCapView: UIView {
     }
 }
 
-/// 調整中に重ねる枠線と 5 つのハンドル。
+/// 調整中に重ねる枠線と 9 つのハンドル。四隅と中央は丸、辺ごと動かす四辺は小さなひし形。
 private final class BoardHandlesView: UIView {
     /// 画面の端はシステムのジェスチャーに取られやすく、指も届きにくいので、丸はこれより内側に描く。
     private static let inset: CGFloat = 26
@@ -275,11 +275,17 @@ private final class BoardHandlesView: UIView {
         }
         for handle in BoardHandle.allCases {
             // つかんだときは指の外まで広げて、つかめたことが見えるようにする
-            let radius: CGFloat = handle == active ? 25 : 14
+            let radius: CGFloat = handle == active ? 25 : handle.isEdge ? 12 : 14
             let center = center(of: handle)
             let p = shape.position(of: handle)
             solid.addLines(between: [center, CGPoint(x: p.x * bounds.width, y: p.y * bounds.height)])
-            round.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+            if handle.isEdge {
+                round.addLines(between: [CGPoint(x: center.x, y: center.y - radius), CGPoint(x: center.x + radius, y: center.y),
+                                         CGPoint(x: center.x, y: center.y + radius), CGPoint(x: center.x - radius, y: center.y)])
+                round.closeSubpath()
+            } else {
+                round.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+            }
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -328,6 +334,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         let start: CGPoint
         /// 指とつかんだものの中心のずれ。つかんだ瞬間に飛ばないようにする。
         let offset: CGPoint
+        /// つかんだときの形。
+        let origin: BoardShape
         var moved = false
     }
 
@@ -544,7 +552,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             let p = shape.position(of: handle)
             handles.active = handle
             drag = Drag(touch: touch, target: .handle(handle), start: point,
-                        offset: CGPoint(x: p.x * bounds.width - point.x, y: p.y * bounds.height - point.y))
+                        offset: CGPoint(x: p.x * bounds.width - point.x, y: p.y * bounds.height - point.y), origin: shape)
         case .keys:
             guard let key = key(at: point), let center = geometry.keys.first(where: { $0.slot == key.slot })?.center else {
                 onSelect?(nil)
@@ -552,7 +560,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             }
             onSelect?(key.slot)
             drag = Drag(touch: touch, target: .key(key), start: point,
-                        offset: CGPoint(x: center.x - point.x, y: center.y - point.y))
+                        offset: CGPoint(x: center.x - point.x, y: center.y - point.y), origin: shape)
         case nil:
             break
         }
@@ -567,16 +575,31 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             drag = current
             onEditBegan?()
         }
+        var point = point
+        if case .handle(let handle) = current.target, handle.isEdge { point = straightened(point, from: current.start, handle) }
         let target = BoardPoint(
             Double((point.x + current.offset.x) / bounds.width),
             Double((point.y + current.offset.y) / bounds.height)
         )
         var next = shape
         switch current.target {
-        case .handle(let handle): next.move(handle, to: target)
+        case .handle(let handle):
+            // 辺は片方の端が縁で止まることがある。引き返したら元の形に戻るよう、つかんだときの形から動かす
+            if handle.isEdge { next = current.origin }
+            next.move(handle, to: target)
         case .key(let key): next.moveKey(key.slot, base: key.rect, to: target)
         }
         onEditChanged?(next)
+    }
+
+    /// 辺に沿って滑らせている間、少しの手ぶれで辺の間隔が変わらないようにする。
+    private func straightened(_ point: CGPoint, from start: CGPoint, _ handle: BoardHandle) -> CGPoint {
+        func damped(_ value: CGFloat, _ origin: CGFloat) -> CGFloat {
+            let d = value - origin, slack: CGFloat = 12
+            return abs(d) <= slack ? origin : value - (d > 0 ? slack : -slack)
+        }
+        return handle == .top || handle == .bottom
+            ? CGPoint(x: point.x, y: damped(point.y, start.y)) : CGPoint(x: damped(point.x, start.x), y: point.y)
     }
 
     private func endDrag() {

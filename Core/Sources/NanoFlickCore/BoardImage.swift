@@ -8,8 +8,11 @@ public enum KeyboardSize {
     public static let bar = 42.0
 
     public static func height(landscape: Bool, scale: Double) -> Double {
-        bar + (landscape ? 158 : 228) * scale
+        bar + board(landscape: landscape) * scale
     }
+
+    /// 倍率 1 のときの盤面の高さ。
+    public static func board(landscape: Bool) -> Double { landscape ? 158 : 228 }
 }
 
 /// 盤面の背景画像の細かさ。メモリは JPEG の画質ではなく画素数で決まるので、画素数を落とした 2 種類を作っておく。

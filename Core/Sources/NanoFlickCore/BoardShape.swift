@@ -16,6 +16,7 @@ public struct BoardPoint: Codable, Sendable, Equatable {
     static func - (a: BoardPoint, b: BoardPoint) -> BoardPoint { BoardPoint(a.x - b.x, a.y - b.y) }
     static func * (a: BoardPoint, k: Double) -> BoardPoint { BoardPoint(a.x * k, a.y * k) }
     var isFinite: Bool { x.isFinite && y.isFinite }
+    var clamped: BoardPoint { BoardPoint(min(1, max(0, x)), min(1, max(0, y))) }
 }
 
 public struct BoardRect: Sendable, Equatable {
@@ -31,9 +32,17 @@ public struct BoardRect: Sendable, Equatable {
     public var center: BoardPoint { BoardPoint(x + width / 2, y + height / 2) }
 }
 
-/// ドラッグで動かす 5 点。
+/// ドラッグで動かす 9 点。四隅、中央と、辺ごと動かす四辺の中ほど。
 public enum BoardHandle: String, CaseIterable, Sendable {
     case topLeft, topRight, bottomRight, bottomLeft, center
+    case top, right, bottom, left
+
+    public var isEdge: Bool {
+        switch self {
+        case .top, .right, .bottom, .left: true
+        default: false
+        }
+    }
 }
 
 /// ボタン 1 個の調整。ずれは変形前の盤面座標なので、盤面を変形しても相対位置を保つ。
@@ -43,11 +52,14 @@ public struct KeyAdjustment: Codable, Sendable, Equatable {
     public var dx: Double
     public var dy: Double
     public var scale: Double
+    /// 盤面の枠の外に置いたときの中心 (入力エリア内の正規化座標)。盤面を変形しても動かない。
+    public var outside: BoardPoint?
 
-    public init(dx: Double = 0, dy: Double = 0, scale: Double = 1) {
+    public init(dx: Double = 0, dy: Double = 0, scale: Double = 1, outside: BoardPoint? = nil) {
         self.dx = dx
         self.dy = dy
         self.scale = scale
+        self.outside = outside
     }
 
     var sanitized: KeyAdjustment {
@@ -55,7 +67,8 @@ public struct KeyAdjustment: Codable, Sendable, Equatable {
         return KeyAdjustment(
             dx: min(1, max(-1, dx)),
             dy: min(1, max(-1, dy)),
-            scale: min(Self.scaleRange.upperBound, max(Self.scaleRange.lowerBound, scale))
+            scale: min(Self.scaleRange.upperBound, max(Self.scaleRange.lowerBound, scale)),
+            outside: outside.flatMap { $0.isFinite ? $0.clamped : nil }
         )
     }
 }
@@ -65,7 +78,7 @@ public struct KeyAdjustment: Codable, Sendable, Equatable {
 /// 単位正方形 (u, v) を四隅の双一次補間で写し、中央のずれ (bulge) を縁で 0・中央で 1 になる山で足す。
 /// 縁の位置は四隅だけで、中のふくらみは中央だけで決まる。
 public struct BoardShape: Codable, Sendable, Equatable {
-    public static let heightRange = 0.8...1.35
+    public static let heightRange = 0.7...1.55
     /// 盤面がどこでもこの面積比より潰れない (裏返らない) ようにする。
     private static let minimumJacobian = 0.12
 
@@ -101,6 +114,10 @@ public struct BoardShape: Codable, Sendable, Equatable {
         case .bottomRight: bottomRight
         case .bottomLeft: bottomLeft
         case .center: map(0.5, 0.5)
+        case .top: (topLeft + topRight) * 0.5
+        case .right: (topRight + bottomRight) * 0.5
+        case .bottom: (bottomLeft + bottomRight) * 0.5
+        case .left: (topLeft + bottomLeft) * 0.5
         }
     }
 
@@ -108,7 +125,7 @@ public struct BoardShape: Codable, Sendable, Equatable {
     public mutating func move(_ handle: BoardHandle, to target: BoardPoint) {
         guard target.isFinite else { return }
         let start = position(of: handle)
-        let goal = BoardPoint(min(1, max(0, target.x)), min(1, max(0, target.y)))
+        let goal = target.clamped
         var candidate = self
         candidate.set(handle, goal)
         if candidate.isUsable {
@@ -133,7 +150,17 @@ public struct BoardShape: Codable, Sendable, Equatable {
         case .bottomRight: bottomRight = p
         case .bottomLeft: bottomLeft = p
         case .center: bulge = p - (topLeft + topRight + bottomRight + bottomLeft) * 0.25
+        case .top: slide(\.topLeft, \.topRight, by: p - position(of: .top))
+        case .right: slide(\.topRight, \.bottomRight, by: p - position(of: .right))
+        case .bottom: slide(\.bottomLeft, \.bottomRight, by: p - position(of: .bottom))
+        case .left: slide(\.topLeft, \.bottomLeft, by: p - position(of: .left))
         }
+    }
+
+    /// 辺の両端を同じだけ動かす。入力エリアの縁に当たった端はそこで止まり、もう一方だけが動く。
+    private mutating func slide(_ a: WritableKeyPath<BoardShape, BoardPoint>, _ b: WritableKeyPath<BoardShape, BoardPoint>, by d: BoardPoint) {
+        self[keyPath: a] = (self[keyPath: a] + d).clamped
+        self[keyPath: b] = (self[keyPath: b] + d).clamped
     }
 
     public mutating func setHeightScale(_ scale: Double) {
@@ -162,7 +189,7 @@ public struct BoardShape: Codable, Sendable, Equatable {
     public mutating func resetKey(_ slot: String) { keys[slot] = nil }
     public mutating func resetAllKeys() { keys = [:] }
 
-    /// ボタンの中心を、入力エリア内の正規化座標 target へ動かす。
+    /// ボタンの中心を、入力エリア内の正規化座標 target へ動かす。盤面の枠に収まらなければ、枠の外に置く。
     public mutating func moveKey(_ slot: String, base: BoardRect, to target: BoardPoint) {
         guard target.isFinite else { return }
         var next = adjustment(for: slot)
@@ -173,10 +200,29 @@ public struct BoardShape: Codable, Sendable, Equatable {
         let halfH = current.height / 2
         next.dx = min(1 - halfW, max(halfW, uv.x)) - base.center.x
         next.dy = min(1 - halfH, max(halfH, uv.y)) - base.center.y
+        next.outside = nil
+        func fits(_ p: BoardPoint, _ uv: BoardPoint) -> Bool {
+            let gap = map(uv.x, uv.y) - p
+            return hypot(gap.x, gap.y) < 1e-3 && abs(uv.x - 0.5) <= 0.5 - halfW + 1e-3 && abs(uv.y - 0.5) <= 0.5 - halfH + 1e-3
+        }
+        if !fits(target, uv) {
+            // 入力エリアの縁で止めた結果、枠に収まるなら枠の中に置く
+            let center = outsideFrame(target, width: current.width, height: current.height).center
+            if !fits(center, unmap(center)) { next.outside = center }
+        }
         setAdjustment(next, for: slot)
     }
 
-    /// 調整後のボタンの矩形 (変形前の盤面座標)。盤面の外へは出ない。
+    /// 枠の外に置いたボタンの中心と、中心から右・下の辺までの向きと長さ。最寄りの縁の傾きに合わせ、入力エリアからは出さない。
+    func outsideFrame(_ target: BoardPoint, width: Double, height: Double) -> (center: BoardPoint, right: BoardPoint, down: BoardPoint) {
+        let uv = unmap(target)
+        let (du, dv) = derivatives(min(1 - width / 2, max(width / 2, uv.x)), min(1 - height / 2, max(height / 2, uv.y)))
+        let right = du * (width / 2), down = dv * (height / 2)
+        let x = min(0.5, abs(right.x) + abs(down.x)), y = min(0.5, abs(right.y) + abs(down.y))
+        return (BoardPoint(min(1 - x, max(x, target.x)), min(1 - y, max(y, target.y))), right, down)
+    }
+
+    /// 調整後のボタンの矩形 (変形前の盤面座標)。盤面の外へは出ない。枠の外に置いたボタンでは大きさだけを使う。
     public func adjustedRect(_ slot: String, base: BoardRect) -> BoardRect {
         let a = adjustment(for: slot)
         let w = min(1, base.width * a.scale)
@@ -267,6 +313,16 @@ public struct BoardGeometry: Sendable {
         }
         keys = slots.map { slot, base in
             let r = shape.adjustedRect(slot, base: base)
+            if let outside = shape.adjustment(for: slot).outside {
+                let frame = shape.outsideFrame(outside, width: r.width, height: r.height)
+                func side(_ p: BoardPoint) -> BoardPoint {
+                    let full = BoardPoint(p.x * width, p.y * height)
+                    return full * max(0.5, 1 - gap / 2 / max(1, hypot(full.x, full.y)))
+                }
+                let center = BoardPoint(frame.center.x * width, frame.center.y * height)
+                let (a, b) = (side(frame.right), side(frame.down))
+                return Key(slot: slot, corners: [center - a - b, center + a - b, center + a + b, center - a + b], center: center)
+            }
             let c = r.center
             // 隙間が画面上でどこでもほぼ gap pt になるよう、変形の伸び率で割る
             let (du, dv) = shape.derivatives(c.x, c.y)

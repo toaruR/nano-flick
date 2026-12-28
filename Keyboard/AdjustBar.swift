@@ -7,11 +7,14 @@ final class AdjustBar: UIView {
     var onTarget: ((BoardEditTarget) -> Void)?
     /// 盤面の高さ、または選んだボタンの大きさを変える (+1 / -1)。
     var onScale: ((Double) -> Void)?
+    /// 「高さ」を上下に引いた。
+    var onHeightDrag: ((UIPanGestureRecognizer) -> Void)?
     var onUndo: (() -> Void)?
     var onReset: (() -> Void)?
     var onDone: (() -> Void)?
 
     private let target = UISegmentedControl(items: ["全体", "ボタン"])
+    private let grip = UILabel()
     private var smaller = UIButton(), larger = UIButton(), undo = UIButton(), reset = UIButton(), done = UIButton()
 
     override init(frame: CGRect) {
@@ -23,6 +26,14 @@ final class AdjustBar: UIView {
         addSubview(target)
         smaller = button("−", name: "小さく") { [weak self] in self?.onScale?(-1) }
         larger = button("＋", name: "大きく") { [weak self] in self?.onScale?(1) }
+        grip.text = "↕\u{FE0E}高さ" // FE0E: 絵文字にしない
+        grip.textAlignment = .center
+        grip.font = .systemFont(ofSize: 14)
+        grip.adjustsFontSizeToFitWidth = true
+        grip.textColor = tintColor
+        grip.isUserInteractionEnabled = true
+        grip.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragHeight)))
+        addSubview(grip)
         undo = button("戻す", name: "1 つ前に戻す") { [weak self] in self?.onUndo?() }
         reset = button("初期化", name: "初期化") { [weak self] in self?.onReset?() }
         done = button("完了", name: "完了") { [weak self] in self?.onDone?() }
@@ -32,10 +43,18 @@ final class AdjustBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    @objc private func dragHeight(_ gesture: UIPanGestureRecognizer) { onHeightDrag?(gesture) }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        grip.textColor = tintColor
+    }
+
     func show(target: BoardEditTarget, canScale: Bool, canUndo: Bool, canReset: Bool) {
         self.target.selectedSegmentIndex = target == .board ? 0 : 1
         smaller.isEnabled = canScale
         larger.isEnabled = canScale
+        grip.isHidden = target != .board
         undo.isEnabled = canUndo
         reset.isEnabled = canReset
     }
@@ -44,7 +63,7 @@ final class AdjustBar: UIView {
         super.layoutSubviews()
         let segment = min(120, bounds.width * 0.34)
         target.frame = CGRect(x: 6, y: 5, width: segment, height: bounds.height - 10)
-        let buttons = [smaller, larger, undo, reset, done]
+        let buttons = [smaller, grip, larger, undo, reset, done]
         let width = max(0, bounds.width - segment - 12) / CGFloat(buttons.count)
         for (index, button) in buttons.enumerated() {
             button.frame = CGRect(x: segment + 6 + width * CGFloat(index), y: 0, width: width, height: bounds.height)

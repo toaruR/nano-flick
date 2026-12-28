@@ -85,6 +85,62 @@ struct BoardShapeTests {
         #expect(s.adjustedRect("key3", base: base).center == base.center)
     }
 
+    @Test("辺を引くと両端が同じだけ動き、縁に当たった端は止まる")
+    func edgesSlide() {
+        var s = BoardShape()
+        s.move(.topLeft, to: BoardPoint(0.2, 0.1))
+        s.move(.topRight, to: BoardPoint(0.8, 0.1))
+        s.move(.top, to: BoardPoint(0.6, 0.1))
+        #expect(close(s.topLeft, BoardPoint(0.3, 0.1)) && close(s.topRight, BoardPoint(0.9, 0.1)))
+        #expect(s.bottomLeft == BoardPoint(0, 1) && s.bottomRight == BoardPoint(1, 1))
+
+        s = BoardShape()
+        s.move(.top, to: BoardPoint(0.7, 0))
+        #expect(close(s.topLeft, BoardPoint(0.2, 0)) && close(s.topRight, BoardPoint(1, 0)))
+        s.move(.left, to: BoardPoint(0.1, 0.7))
+        #expect(s.isUsable)
+    }
+
+    @Test("ボタンを枠の外に置ける。盤面を変形しても動かず、押せる")
+    func keysOutsideTheFrame() {
+        var s = BoardShape()
+        s.move(.topLeft, to: BoardPoint(0.3, 0))
+        s.move(.bottomLeft, to: BoardPoint(0.3, 1))
+        let base = BoardRect(0, 0, 0.2, 0.25)
+        let target = BoardPoint(0.12, 0.6)
+        s.moveKey("key0", base: base, to: target)
+        func key() -> BoardGeometry.Key {
+            BoardGeometry(shape: s, slots: [("key0", base), ("key1", BoardRect(0.2, 0.25, 0.2, 0.25))], width: 390, height: 230).keys[0]
+        }
+        #expect(close(key().center, BoardPoint(0.12 * 390, 0.6 * 230)))
+        #expect(BoardShape.decode(s.encoded()) == s)
+        s.move(.bottomLeft, to: BoardPoint(0.4, 1))
+        #expect(close(key().center, BoardPoint(0.12 * 390, 0.6 * 230)))
+        #expect(BoardGeometry(shape: s, slots: [("key0", base)], width: 390, height: 230).slot(at: key().center) == "key0")
+
+        // 入力エリアからは出ない
+        for x in [-1.0, 0, 0.5, 2] {
+            for y in [-1.0, 0, 0.5, 2] {
+                s.moveKey("key0", base: base, to: BoardPoint(x, y))
+                #expect(key().corners.allSatisfy { $0.x >= -1e-6 && $0.x <= 390 + 1e-6 && $0.y >= -1e-6 && $0.y <= 230 + 1e-6 })
+            }
+        }
+        // 枠の中へ戻せば、また盤面と一緒に動く
+        s.moveKey("key0", base: base, to: BoardPoint(0.7, 0.5))
+        #expect(s.adjustment(for: "key0").outside == nil)
+    }
+
+    @Test("枠が入力エリアいっぱいなら、端へ引いても枠の中に置く")
+    func fullBoardKeepsKeysInside() {
+        var s = BoardShape()
+        for x in [-1.0, 0.4, 2] {
+            for y in [-1.0, 0.4, 2] {
+                s.moveKey("key0", base: BoardRect(0, 0, 0.2, 0.25), to: BoardPoint(x, y))
+                #expect(s.adjustment(for: "key0").outside == nil)
+            }
+        }
+    }
+
     @Test("保存と読み込み。壊れたデータは標準に戻る")
     func persistence() {
         var s = warped

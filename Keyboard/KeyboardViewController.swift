@@ -27,6 +27,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var adjusting: BoardEditTarget?
     private var selectedSlot: String?
     private var undoStack: [BoardShape] = []
+    /// 高さを引き始めたときの、指からキーボードの下端までの距離と、高さの倍率。
+    private var heightDrag: (distance: CGFloat, scale: Double)?
     private static let preparing = "変換を準備中"
     private var engineState = KeyboardViewController.preparing
     private var height: NSLayoutConstraint?
@@ -46,6 +48,15 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 四辺を制約で留めた中身がひとつもないと、iOS は高さの指定を無視する
+        let anchor = UIView()
+        anchor.isUserInteractionEnabled = false
+        anchor.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(anchor)
+        NSLayoutConstraint.activate([
+            anchor.topAnchor.constraint(equalTo: view.topAnchor), anchor.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            anchor.leadingAnchor.constraint(equalTo: view.leadingAnchor), anchor.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
         for part in [background, bar, adjustBar, board, panel] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0) }
         board.onSlide = { [weak self] steps in
@@ -293,6 +304,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             }
             self.change(to: next)
         }
+        adjustBar.onHeightDrag = { [weak self] in self?.dragHeight($0) }
         adjustBar.onReset = { [weak self] in
             guard let self else { return }
             self.change(to: self.resetShape())
@@ -304,6 +316,24 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         adjustBar.onDone = { [weak self] in
             self?.stopAdjusting()
             self?.refresh()
+        }
+    }
+
+    /// 高さを変えると上端が動くので、動かない下端からの距離で測る。
+    private func dragHeight(_ gesture: UIPanGestureRecognizer) {
+        let distance = view.bounds.height - gesture.location(in: view).y
+        switch gesture.state {
+        case .began:
+            remember()
+            heightDrag = (distance, shape.heightScale)
+        case .changed:
+            guard let heightDrag else { return }
+            shape.setHeightScale(heightDrag.scale + Double(distance - heightDrag.distance) / KeyboardSize.board(landscape: isLandscape))
+            updateHeight()
+            refresh()
+        default:
+            heightDrag = nil
+            saveShape()
         }
     }
 
