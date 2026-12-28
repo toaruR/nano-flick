@@ -160,30 +160,30 @@ final class CandidatePanel: UIView {
     var onClose: (() -> Void)?
     let list = CandidateList(isGrid: true)
 
-    private let previous = UIButton(type: .system), next = UIButton(type: .system), close = UIButton(type: .system)
+    private let previousButton = UIButton(type: .system), nextButton = UIButton(type: .system), close = UIButton(type: .system)
     private let range = UILabel()
     private let meaning = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        previous.setTitle("‹ 前", for: .normal)
-        previous.accessibilityLabel = "前の候補"
-        previous.addAction(UIAction { [weak self] _ in self?.list.onTurn?(-1) }, for: .touchUpInside)
-        next.setTitle("続き ›", for: .normal)
-        next.accessibilityLabel = "続きの候補"
-        next.addAction(UIAction { [weak self] _ in self?.list.onTurn?(1) }, for: .touchUpInside)
+        previousButton.setTitle("‹ 前", for: .normal)
+        previousButton.accessibilityLabel = "前の候補"
+        previousButton.addAction(UIAction { [weak self] _ in self?.list.onTurn?(-1) }, for: .touchUpInside)
+        nextButton.setTitle("続き ›", for: .normal)
+        nextButton.accessibilityLabel = "続きの候補"
+        nextButton.addAction(UIAction { [weak self] _ in self?.list.onTurn?(1) }, for: .touchUpInside)
         close.setTitle("キーボードに戻る", for: .normal)
         close.setTitleColor(.label, for: .normal)
         close.backgroundColor = KeyColors.function
         close.layer.cornerRadius = 6
         close.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
-        for button in [previous, next, close] { button.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold) }
+        for button in [previousButton, nextButton, close] { button.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold) }
         range.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         range.textAlignment = .center
         range.adjustsFontSizeToFitWidth = true
         meaning.font = .systemFont(ofSize: 12)
         for label in [range, meaning] { label.textColor = .secondaryLabel }
-        for part in [list, previous, range, next, meaning, close] { addSubview(part) }
+        for part in [list, previousButton, range, nextButton, meaning, close] { addSubview(part) }
     }
 
     @available(*, unavailable)
@@ -192,9 +192,9 @@ final class CandidatePanel: UIView {
     func show(_ state: CandidateState, meaning text: String?) {
         list.show(state)
         let pages = state.pages, hasPages = pages.hasPrevious || pages.hasNext
-        for part in [previous, range, next] { part.isHidden = !hasPages }
-        previous.isEnabled = pages.hasPrevious
-        next.isEnabled = pages.hasNext
+        for part in [previousButton, range, nextButton] { part.isHidden = !hasPages }
+        previousButton.isEnabled = pages.hasPrevious
+        nextButton.isEnabled = pages.hasNext
         range.text = "\(pages.first + 1)–\(pages.range.upperBound) / \(pages.total)"
         meaning.text = hasPages ? nil : text
     }
@@ -203,9 +203,9 @@ final class CandidatePanel: UIView {
         super.layoutSubviews()
         let bar: CGFloat = 32, y = max(0, bounds.height - bar)
         list.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, y - 4))
-        previous.frame = CGRect(x: 4, y: y, width: 52, height: bar)
+        previousButton.frame = CGRect(x: 4, y: y, width: 52, height: bar)
         range.frame = CGRect(x: 56, y: y, width: 92, height: bar)
-        next.frame = CGRect(x: 148, y: y, width: 60, height: bar)
+        nextButton.frame = CGRect(x: 148, y: y, width: 60, height: bar)
         close.frame = CGRect(x: max(0, bounds.width - 140), y: y, width: 134, height: bar)
         meaning.frame = CGRect(x: 10, y: y, width: max(0, bounds.width - 160), height: bar)
     }
