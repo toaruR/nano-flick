@@ -147,12 +147,13 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         if engineState != Self.preparing { showBackground() }
         updateHeight()
         refresh()
-        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.composer.dropIfLost() else { return }
                 self.isRestoring = true
                 self.composer.restoreReading()
                 self.isRestoring = false
+                self.composer.releaseMark()
             }
         }
         RunLoop.main.add(timer, forMode: .common)

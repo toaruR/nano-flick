@@ -76,6 +76,8 @@ public final class Composer {
     static let contextLength = 40
     /// 入力欄の文脈は遅れて届くので、自分の編集からこの秒数は信用しない。
     static let settleTime = 0.3
+    /// 手が止まってから、未確定の印を外すまでの秒数。
+    static let releaseTime = 0.4
 
     public private(set) var reading: [Character] = []
     public private(set) var candidates: [String] = []
@@ -140,6 +142,12 @@ public final class Composer {
     private var includesMarked = false
     /// 今の未確定の間に、欄に文字があった。
     private var hadText = false
+    /// 印を外して、普通の文字として欄に置いた未確定。
+    private var loose: String?
+    /// `loose` が欄にあると確かめたときの、カーソルより前の文。変わったらカーソルが動いている。
+    private var looseContext: String?
+    /// この欄からは、置いた文字を読み取れない。
+    private var cannotRelease = false
 
     public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil, lookup: LookupDictionary? = nil,
                 memory: ConversionMemory? = nil, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
@@ -236,9 +244,10 @@ public final class Composer {
         }
         reading.removeLast()
         guard isComposing else {
-            let before = context
+            let before = context, wasLoose = loose != nil
+            takeBack()
             reset()
-            target.setMarked("", caret: 0)
+            if !wasLoose { target.setMarked("", caret: 0) }
             edited(context: before)
             onUpdate?()
             return
@@ -328,6 +337,7 @@ public final class Composer {
 
     /// 候補の一覧を開いた。読み全体の候補をすべて加える。
     public func loadAll() {
+        dropIfLost()
         guard isComposing, clause == nil, readingCaret == nil, !hasAll else { return }
         settle()
         hasAll = true
@@ -340,6 +350,7 @@ public final class Composer {
     }
 
     public func commit() {
+        if loose != nil { dropIfLost() }
         guard isComposing else { return }
         finish(with: "")
     }
@@ -488,6 +499,7 @@ public final class Composer {
 
     /// 古い読みの結果は捨てる。
     public func receive(_ results: [String], for id: Int) {
+        if loose != nil { dropIfLost() }
         guard id == requestId, isWaiting, isComposing else { return }
         accept(results)
     }
@@ -503,6 +515,7 @@ public final class Composer {
     @discardableResult
     public func dropIfLost() -> Bool {
         guard isComposing else { return false }
+        if loose != nil { return dropIfMoved() }
         let before = target.textBefore, hasText = target.hasText
         let place = place(of: before)
         // 打ってすぐ送信されても気づけるように、あったかどうかは待たずに覚える
@@ -532,6 +545,44 @@ public final class Composer {
         return false
     }
 
+    /// 手が止まったら、未確定の印を外して普通の文字にする。定期的に呼ぶ。
+    ///
+    /// iOS 27 は、未確定をたたくと知らせずに表示だけを消す。普通の文字なら消えず、カーソルの動きも知らせてくる。
+    /// 下線は、次に書き換えるまで残って見える。続きを打つと、消して未確定に戻す。読みや文節を直している間は、カーソルを途中に置くので外さない。
+    public func releaseMark() {
+        guard isComposing, loose == nil, !cannotRelease, readingCaret == nil, clause == nil,
+              now() - lastEdit > Self.releaseTime,
+              // 1 回の削除で 1 文字ずつ確実に消せるものだけ
+              shown.allSatisfy({ $0.unicodeScalars.count == 1 }) else { return }
+        target.unmark()
+        loose = shown
+        lastEdit = now()
+    }
+
+    /// 置いた文字からカーソルが動いていたら、そのまま確定したとみなす。
+    private func dropIfMoved() -> Bool {
+        let before = target.textBefore
+        if let looseContext {
+            if before == looseContext { return false }
+        } else if let loose, before.hasSuffix(loose) {
+            looseContext = before
+            return false
+        } else if now() - lastEdit <= Self.settleTime {
+            return false
+        } else {
+            cannotRelease = true
+        }
+        abandon()
+        return true
+    }
+
+    /// 置いた文字を消す。同じ処理の中で続けて入れても、iOS は順番どおりに扱う。
+    private func takeBack() {
+        for _ in loose ?? "" { target.deleteBackward() }
+        loose = nil
+        looseContext = nil
+    }
+
     private enum Place { case withMarked, withoutMarked, elsewhere }
 
     /// 文脈は文の途中で切れることがあるので、短いほうが長いほうの末尾にあれば同じ場所とみなす。
@@ -551,8 +602,9 @@ public final class Composer {
         setWord("")
         guard isComposing else { return }
         learn()
+        let wasLoose = loose != nil
         reset()
-        target.unmark()
+        if !wasLoose { target.unmark() }
         onUpdate?()
     }
 
@@ -561,6 +613,7 @@ public final class Composer {
         if isComposing { abandon() } else { target.unmark() }
         setWord("")
         committedContext = nil
+        cannotRelease = false
     }
 
     // MARK: - 前に選んだ表記
@@ -664,6 +717,7 @@ public final class Composer {
 
     private func show(_ text: String) {
         shown = text
+        takeBack()
         target.setMarked(text, caret: shownToCaret.utf16.count)
         lastEdit = now()
     }
@@ -720,6 +774,8 @@ public final class Composer {
         settle(showing: false)
         learn()
         let text = shown + suffix, before = context + text
+        // 同じ文字でも入れ直す。そのままだと、下線の表示が残る
+        takeBack()
         reset()
         target.insert(text)
         edited(context: before)
@@ -740,6 +796,7 @@ public final class Composer {
         shown = ""
         isWaiting = false
         (wasPresent, includesMarked, hadText) = (false, false, false)
+        (loose, looseContext) = (nil, nil)
         requestId += 1
     }
 }

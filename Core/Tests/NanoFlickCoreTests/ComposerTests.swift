@@ -21,6 +21,12 @@ final class FakeField: TextTarget {
     func insert(_ text: String) { self.text += text; marked = ""; log.append("insert \(text)") }
     func deleteBackward() { if marked.isEmpty { _ = text.popLast() } else { marked.removeLast() }; log.append("delete") }
     func unmark() { text += marked; marked = ""; log.append("unmark") }
+    /// 確定した文字の `index` 文字目の後ろをたたいた。
+    var after = ""
+    func tap(_ index: Int) {
+        let all = text + after
+        (text, after) = (String(all.prefix(index)), String(all.dropFirst(index)))
+    }
 }
 
 /// 読みを 2 文字ずつの文節に分ける。表記は読みを < > で囲んだもの。
@@ -508,6 +514,103 @@ final class ComposerTests {
         clock = 2
         composer.restoreReading()
         #expect(field.marked == "にほ" && field.caret == 1)
+    }
+
+    /// 打ってから手を止め、印が外れるまで待つ。
+    private func pause(_ composer: Composer) {
+        clock += 1
+        composer.dropIfLost()
+        composer.releaseMark()
+        clock += 0.1
+        composer.dropIfLost()
+    }
+
+    @Test(arguments: [false, true]) func tappingTheCompositionCommitsItThere(hidesMarked: Bool) {
+        field.hidesMarked = hidesMarked
+        field.text = "前"
+        let composer = makeComposer()
+        type("わたしは", composer)
+        composer.releaseMark()
+        #expect(field.marked == "私は") // 打った直後は外さない
+        pause(composer)
+        #expect(field.marked == "" && field.text == "前私は" && composer.isComposing)
+        field.tap(2)
+        #expect(composer.dropIfLost()) // 待たずに気づく
+        #expect(!composer.isComposing)
+        #expect(field.text == "前私" && field.after == "は")
+        type("にほん", composer)
+        composer.enter()
+        #expect(field.text == "前私日本" && field.after == "は")
+    }
+
+    @Test func keyRightAfterTheTapGoesToTheNewPlace() {
+        let composer = makeComposer()
+        type("わたしは", composer)
+        pause(composer)
+        field.tap(1)
+        composer.type("に")
+        #expect(field.text == "私" && field.marked == "に" && field.after == "は")
+    }
+
+    @Test func typingContinuesAfterAPause() {
+        field.text = "前"
+        let composer = makeComposer()
+        type("にほ", composer)
+        pause(composer)
+        #expect(field.text == "前二歩")
+        type("ん", composer)
+        #expect(field.text == "前" && field.marked == "日本")
+        pause(composer)
+        composer.space()
+        #expect(field.text == "前" && field.marked == "二本")
+        pause(composer)
+        composer.delete()
+        #expect(field.text == "前" && field.marked == "日本")
+        pause(composer)
+        composer.enter()
+        #expect(field.text == "前日本" && field.marked == "" && !composer.isComposing)
+    }
+
+    @Test func everyWayToFinishWorksAfterAPause() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        pause(composer)
+        composer.choose(1)
+        #expect(field.text == "二本" && !composer.isComposing)
+        type("にほん", composer)
+        pause(composer)
+        composer.insertDirectly("!")
+        #expect(field.text == "二本二本!")
+        type("に", composer)
+        pause(composer)
+        composer.delete()
+        #expect(field.text == "二本二本!" && field.marked == "" && !composer.isComposing)
+        type("がっこう", composer)
+        pause(composer)
+        composer.moveCursor(by: -1)
+        #expect(field.text == "二本二本!" && !field.marked.isEmpty)
+        clock += 1
+        composer.releaseMark()
+        #expect(!field.marked.isEmpty) // 文節を直している間は外さない
+    }
+
+    @Test func lateResultAfterTheTapIsIgnored() {
+        let composer = makeComposer()
+        type("にほん", composer, answer: false)
+        pause(composer)
+        #expect(field.text == "にほん")
+        field.tap(1)
+        composer.receive(["日本"], for: requests.last!.id)
+        #expect(field.text == "に" && field.after == "ほん" && field.marked == "" && !composer.isComposing)
+    }
+
+    @Test func sentAfterAPauseIsForgotten() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        pause(composer)
+        field.text = ""
+        composer.type("に")
+        #expect(field.text == "" && field.marked == "に")
     }
 
     @Test func correctedReadingIsCommittedAsItIs() {

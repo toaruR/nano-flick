@@ -43,6 +43,10 @@ final class CandidateBar: UIView {
         report.addAction(UIAction { [weak self] _ in self?.onReport?() }, for: .touchDownRepeat)
         reading.onCaret = { [weak self] in self?.onReadingCaret?($0) }
         slots.accessibilityLabel = "盤面の配列"
+        // 打つ間ずっと見えるので、選んでいる番号も白く浮かせず、薄い塗りと字の濃さだけで示す
+        slots.selectedSegmentTintColor = .tertiarySystemFill
+        slots.setTitleTextAttributes([.foregroundColor: UIColor.tertiaryLabel], for: .normal)
+        slots.setTitleTextAttributes([.foregroundColor: UIColor.secondaryLabel], for: .selected)
         slots.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.onSlot?(self.slots.selectedSegmentIndex)
