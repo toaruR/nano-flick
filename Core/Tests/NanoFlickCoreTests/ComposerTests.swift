@@ -11,6 +11,7 @@ final class FakeField: TextTarget {
     /// 未確定を文脈に含めない入力欄。
     var hidesMarked = false
     var textBefore: String { hidesMarked ? text : text + String(decoding: marked.utf16.prefix(caret), as: UTF16.self) }
+    var hasText: Bool { !(text + marked).isEmpty }
     func setMarked(_ text: String, caret: Int) {
         marked = text
         self.caret = caret
@@ -452,6 +453,37 @@ final class ComposerTests {
         clock = 1
         #expect(!composer.dropIfLost())
         #expect(composer.isComposing)
+    }
+
+    /// iOS 27 の標準の入力欄は、未確定を文脈に含めない。送信で空になったことは、文字の有無で分かる。
+    @Test func clearedFieldIsNoticedEvenWhenItHidesMarkedText() {
+        field.hidesMarked = true
+        for (written, wait) in [("", true), ("前の文", true), ("", false)] {
+            let composer = makeComposer()
+            field.text = written
+            type("にほん", composer)
+            clock += 1
+            if wait { #expect(!composer.dropIfLost()) }
+            (field.text, field.marked, field.log) = ("", "", [])
+            composer.type("に")
+            #expect(field.log == ["unmark", "mark に"])
+            #expect(composer.reading == ["に"])
+            composer.commit()
+        }
+    }
+
+    /// 前の文の終わりと未確定の始まりが同じ字でも、見えていると取り違えない。
+    @Test func sameLetterBeforeHiddenMarkedTextIsNotMistakenForIt() {
+        let composer = makeComposer()
+        field.hidesMarked = true
+        field.text = "ほに"
+        type("に", composer, answer: false)
+        clock += 1
+        #expect(!composer.dropIfLost())
+        type("ほん", composer)
+        clock += 1
+        #expect(!composer.dropIfLost())
+        #expect(composer.isComposing && field.marked == "日本")
     }
 
     @Test func leavingKeepsTheVisibleText() {

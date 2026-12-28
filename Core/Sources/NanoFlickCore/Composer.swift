@@ -5,7 +5,10 @@ import Foundation
 /// 入力欄。iOS では UITextDocumentProxy。
 @MainActor
 public protocol TextTarget: AnyObject {
+    /// カーソルより前の文。未確定を含む入力欄と、含まない入力欄がある (iOS 27 の標準の入力欄は含まない)。
     var textBefore: String { get }
+    /// 未確定も含めて、入力欄に文字がある。
+    var hasText: Bool { get }
     /// 未確定の文字を置き換え、カーソルをその中の `caret` (UTF-16) に置く。
     func setMarked(_ text: String, caret: Int)
     /// 未確定があれば置き換えて確定し、なければそのまま入れる。
@@ -116,8 +119,14 @@ public final class Composer {
     private var lastEdit = -Double.infinity
     /// 自分で確定した直後の文脈。入力欄から読めるようになるまでの代わり。
     private var committedContext: String?
-    /// 今の未確定が、入力欄の文脈に一度は見えた。
-    private var wasVisible = false
+    /// 今の未確定を打ち始めたときの、カーソルより前の文。
+    private var base = ""
+    /// 今の未確定が欄にあると、文脈から一度は確かめた。
+    private var wasPresent = false
+    /// この欄の文脈は未確定を含む。
+    private var includesMarked = false
+    /// 今の未確定の間に、欄に文字があった。
+    private var hadText = false
 
     public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil, lookup: LookupDictionary? = nil,
                 now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
@@ -139,7 +148,8 @@ public final class Composer {
                 insertDirectly(String(c))
                 return
             }
-            context = currentContext()
+            base = currentText()
+            context = Self.usable(base)
         }
         setWord("")
         reading.append(c)
@@ -239,6 +249,7 @@ public final class Composer {
         let before = context + head
         reset()
         target.insert(head)
+        base = before
         context = Self.usable(before)
         reading = left
         show(rest)
@@ -387,24 +398,40 @@ public final class Composer {
     @discardableResult
     public func dropIfLost() -> Bool {
         guard isComposing else { return false }
-        let isSettled = now() - lastEdit > Self.settleTime
-        // 打ってすぐ送信されても気づけるように、見えたかどうかは待たずに確かめる
-        guard isSettled || !wasVisible else { return false }
-        let before = target.textBefore
-        guard isSettled else {
-            wasVisible = !shownToCaret.isEmpty && before.hasSuffix(shownToCaret)
-            return false
+        let before = target.textBefore, hasText = target.hasText
+        let place = place(of: before)
+        // 打ってすぐ送信されても気づけるように、あったかどうかは待たずに覚える
+        if hasText { hadText = true }
+        if place == .withMarked { (includesMarked, wasPresent) = (true, true) }
+        guard now() - lastEdit > Self.settleTime else { return false }
+
+        let isLost = switch place {
+        case .withMarked: false
+        // 未確定を含まない欄では、文脈だけでは消えたかどうか分からない
+        case .withoutMarked: includesMarked || (hadText && !hasText)
+        case .elsewhere: wasPresent || (hadText && !hasText)
         }
-        // 文脈は文の途中で切れることがあるので、短いほうが長いほうの末尾にあれば見えているとみなす
-        let visible = shownToCaret
-        if !before.isEmpty, before.hasSuffix(visible) || visible.hasSuffix(before) {
-            wasVisible = true
-            return false
+        if isLost {
+            abandon()
+            return true
         }
-        // 未確定を文脈に含めない入力欄もあるので、一度も見えていなければ判断しない
-        guard wasVisible else { return false }
-        abandon()
-        return true
+        if place == .elsewhere {
+            // 打ち始めの文脈が古かった。今の文脈から始め直す
+            includesMarked = !shownToCaret.isEmpty && before.hasSuffix(shownToCaret)
+            base = includesMarked ? String(before.dropLast(shownToCaret.count)) : before
+        }
+        wasPresent = true
+        return false
+    }
+
+    private enum Place { case withMarked, withoutMarked, elsewhere }
+
+    /// 文脈は文の途中で切れることがあるので、短いほうが長いほうの末尾にあれば同じ場所とみなす。
+    private func place(of before: String) -> Place {
+        func isSame(_ a: String, _ b: String) -> Bool { !a.isEmpty && !b.isEmpty && (a.hasSuffix(b) || b.hasSuffix(a)) }
+        if before == base { return .withoutMarked }
+        if isSame(before, base + shownToCaret) { return .withMarked }
+        return isSame(before, base) ? .withoutMarked : .elsewhere
     }
 
     /// 未確定を、今のまま入力欄に残して終わらせる。欄を離れるときに使う。
@@ -451,9 +478,8 @@ public final class Composer {
         setWord(start + text)
     }
 
-    private func currentContext() -> String {
-        let text = committedContext.flatMap { now() - lastEdit <= Self.settleTime ? $0 : nil } ?? target.textBefore
-        return Self.usable(text)
+    private func currentText() -> String {
+        committedContext.flatMap { now() - lastEdit <= Self.settleTime ? $0 : nil } ?? target.textBefore
     }
 
     private static func usable(_ text: String) -> String {
@@ -535,7 +561,7 @@ public final class Composer {
         selected = nil
         shown = ""
         isWaiting = false
-        wasVisible = false
+        (wasPresent, includesMarked, hadText) = (false, false, false)
         requestId += 1
     }
 }

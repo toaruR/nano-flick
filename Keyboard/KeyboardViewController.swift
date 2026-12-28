@@ -246,7 +246,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        trace.add("変化 前", textBefore)
+        trace.add(hasText ? "変化 文字あり 前" : "変化 文字なし 前", textBefore)
         composer.dropIfLost()
         refresh()
     }
@@ -341,6 +341,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     // MARK: - TextTarget
 
     var textBefore: String { textDocumentProxy.documentContextBeforeInput ?? "" }
+    var hasText: Bool { textDocumentProxy.hasText }
 
     func setMarked(_ text: String, caret: Int) {
         trace.add("未確定", text.isEmpty ? "" : text)
