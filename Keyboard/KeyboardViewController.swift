@@ -32,6 +32,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     // 盤面の調整。形は縦と横で別に、キーボード自身の領域に保存する
     private var isLandscape = false
+    private let slots = ShapeSlots()
     private var shape = BoardShape()
     private var adjusting: BoardEditTarget? { didSet { if adjusting != oldValue { updateHeight() } } }
     private var selectedSlot: String?
@@ -43,6 +44,11 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var height: NSLayoutConstraint?
     private var watch: Timer?
     private var trace = FieldTrace()
+    private var isRestoring = false
+    private var settings = KeyboardSettings.load()
+    private lazy var haptics = UIImpactFeedbackGenerator(style: .light)
+    /// 「移動」で引き始めたときの、指の位置と形。
+    private var moveDrag: (start: CGPoint, shape: BoardShape)?
 
     private lazy var composer: Composer = Composer(target: self, converter: .init(
         start: { [weak self] request in
@@ -68,13 +74,14 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         ])
         for part in [background, bar, adjustBar, board, panel, symbols] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0) }
+        board.onPress = { [weak self] in self?.giveFeedback() }
         board.onSlide = { [weak self] steps in
             self?.composer.moveClause(by: steps)
             self?.refresh()
         }
         connectAdjusting()
         bar.onReport = { [weak self] in
-            guard let self, !self.composer.isComposing else { return }
+            guard let self, self.settings.showsStatus, !self.composer.isComposing else { return }
             self.textDocumentProxy.insertText(self.trace.report)
         }
         for list in [bar.list, panel.list] {
@@ -105,6 +112,14 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             self?.refresh()
         }
         bar.onReadingCaret = { [weak self] in self?.composer.placeReadingCaret($0) }
+        bar.onSlot = { [weak self] slot in
+            guard let self else { return }
+            self.slots.select(slot)
+            self.shape = self.loadShape()
+            self.updateHeight()
+            self.view.setNeedsLayout()
+            self.refresh()
+        }
         bar.onDismiss = { [weak self] in self?.perform(.dismiss) }
         composer.onUpdate = { [weak self] in self?.refresh() }
 
@@ -127,12 +142,18 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         composer.enterField()
         // 別のアプリで動いているキーボードが覚えた分も使う
         Self.memory.load(UserDefaults.standard.data(forKey: Self.memoryKey))
-        if hasFullAccess { BackgroundView.receive() }
+        settings = KeyboardSettings.load()
+        if hasFullAccess { receiveFromApp() }
         if engineState != Self.preparing { showBackground() }
         updateHeight()
         refresh()
         let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { _ = self?.composer.dropIfLost() }
+            MainActor.assumeIsolated {
+                guard let self, !self.composer.dropIfLost() else { return }
+                self.isRestoring = true
+                self.composer.restoreReading()
+                self.isRestoring = false
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         watch?.invalidate()
@@ -171,6 +192,26 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         closeSymbols()
         background.clear()
         refresh()
+    }
+
+    /// アプリがクリップボードに置いたものを受け取る。フルアクセスがないと読めない。
+    private func receiveFromApp() {
+        let clipboard = UIPasteboard.general
+        let types = [BoardImageStore.packageType, KeyboardSettings.packageType, KeyboardSettings.forgetType]
+        guard types.contains(where: { clipboard.contains(pasteboardTypes: [$0]) }) else { return }
+        BackgroundView.receive()
+        if let data = clipboard.data(forPasteboardType: KeyboardSettings.packageType),
+           let next = try? JSONDecoder().decode(KeyboardSettings.self, from: data) {
+            settings = next
+            next.save()
+        }
+        if clipboard.data(forPasteboardType: KeyboardSettings.forgetType) != nil { Self.memory.clear() }
+        clipboard.items = [] // 同じものを読み直さない
+    }
+
+    private func giveFeedback() {
+        if settings.clicks { UIDevice.current.playInputClick() }
+        if settings.haptics, hasFullAccess { haptics.impactOccurred() }
     }
 
     private var screenIsLandscape: Bool {
@@ -237,13 +278,12 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         adjustBar.isHidden = adjusting == nil
         if let adjusting {
             adjustBar.show(target: adjusting, canScale: adjusting == .board || selectedSlot != nil, canUndo: !undoStack.isEmpty,
-                           canReset: resetShape() != shape, canForget: !Self.memory.isEmpty)
+                           canReset: resetShape() != shape)
         }
         let memory = NanoEngine.memory
         func mb(_ bytes: Int) -> String { String(format: "%.0f", Double(bytes) / 1_048_576) }
-        let status = engineState.isEmpty
-            ? "メモリ \(mb(memory.now))MB（最大 \(mb(memory.peak))、残り \(mb(memory.left))）  変換 \(String(format: "%.0f", Self.engine.milliseconds))ms"
-            : engineState
+        let status = !engineState.isEmpty ? engineState : !settings.showsStatus ? ""
+            : "メモリ \(mb(memory.now))MB（最大 \(mb(memory.peak))、残り \(mb(memory.left))）  変換 \(String(format: "%.0f", Self.engine.milliseconds))ms"
         let titles = composer.choices
         if titles.isEmpty { isExpanded = false }
         // 選択も候補も同じなら、めくったページのままにする
@@ -256,7 +296,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     private func showCandidates(status: String = "") {
-        bar.show(candidates, reading: composer.readingCaret.map { (String(composer.reading), $0) }, meaning: composer.meaning, status: status, canAdjust: !composer.isComposing, isExpanded: isExpanded)
+        bar.show(candidates, reading: composer.readingCaret.map { (String(composer.reading), $0) }, meaning: composer.meaning, status: status, slot: slots.current, canAdjust: !composer.isComposing, isExpanded: isExpanded)
         panel.isHidden = !isExpanded
         let isCovered = isExpanded || symbolKind != nil
         board.isHidden = isCovered
@@ -321,7 +361,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     private func enterSymbol(_ text: String) {
         guard let symbolKind else { return }
-        UIDevice.current.playInputClick()
+        giveFeedback()
         // 「最近」の並びは、次に開いたときに変える。続けて押すときに動かないようにするため
         var recent = recentSymbols(symbolKind)
         recent.use(text)
@@ -339,11 +379,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     // MARK: - 盤面の調整
 
-    private var shapeKey: String { isLandscape ? "board.landscape" : "board.portrait" }
+    private func loadShape() -> BoardShape { slots.shape(landscape: isLandscape) }
 
-    private func loadShape() -> BoardShape { BoardShape.decode(UserDefaults.standard.data(forKey: shapeKey)) }
-
-    private func saveShape() { UserDefaults.standard.set(shape.encoded(), forKey: shapeKey) }
+    private func saveShape() { slots.save(shape, landscape: isLandscape) }
 
     private func connectAdjusting() {
         bar.onAdjust = { [weak self] in
@@ -389,10 +427,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             guard let self, let last = self.undoStack.popLast() else { return }
             self.apply(last)
         }
-        adjustBar.onForget = { [weak self] in
-            Self.memory.clear()
-            self?.refresh()
-        }
+        adjustBar.onMoveDrag = { [weak self] in self?.dragBoard($0) }
         adjustBar.onDone = { [weak self] in
             self?.stopAdjusting()
             self?.refresh()
@@ -412,6 +447,23 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             refresh()
         default:
             heightDrag = nil
+            saveShape()
+        }
+    }
+
+    private func dragBoard(_ gesture: UIPanGestureRecognizer) {
+        let point = gesture.location(in: view)
+        switch gesture.state {
+        case .began:
+            remember()
+            moveDrag = (point, shape)
+        case .changed:
+            guard let moveDrag, board.bounds.width > 0, board.bounds.height > 0 else { return }
+            shape = moveDrag.shape.shifted(by: BoardPoint(Double((point.x - moveDrag.start.x) / board.bounds.width),
+                                                          Double((point.y - moveDrag.start.y) / board.bounds.height)))
+            refresh()
+        default:
+            moveDrag = nil
             saveShape()
         }
     }
@@ -453,7 +505,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     var hasText: Bool { textDocumentProxy.hasText }
 
     func setMarked(_ text: String, caret: Int) {
-        trace.add("未確定", text.isEmpty ? "" : text)
+        if !isRestoring { trace.add("未確定", text) }
         textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: caret, length: 0))
     }
 

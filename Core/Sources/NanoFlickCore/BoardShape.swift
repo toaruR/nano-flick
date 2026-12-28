@@ -194,6 +194,47 @@ public struct BoardShape: Codable, Sendable, Equatable {
         self[keyPath: b] = (self[keyPath: b] + d).clamped
     }
 
+    /// 盤面全体をずらす。`self` は、ずらし始めたときの形。
+    ///
+    /// 空きのある向きには、形を保ったまま縁まで動く。初めから縁に付いている向きには、反対側の辺を寄せて幅や高さを縮める。
+    public func shifted(by d: BoardPoint) -> BoardShape {
+        guard d.isFinite else { return self }
+        let steps = (0...12).map { Double($0) / 12 }
+        let points = steps.flatMap { u in steps.map { map(u, $0) } }
+        /// 形を保って動ける量と、縁に付いているために縮める量。
+        func split(_ value: Double, _ positions: [Double]) -> (move: Double, squeeze: Double) {
+            let room = max(0, value > 0 ? 1 - positions.max()! : positions.min()!)
+            guard room >= 0.02 else { return (0, value) }
+            return (min(room, max(-room, value)), 0)
+        }
+        let x = split(d.x, points.map(\.x)), y = split(d.y, points.map(\.y))
+        let move = BoardPoint(x.move, y.move)
+        var next = self
+        for corner in Self.corners { next[keyPath: corner] = (next[keyPath: corner] + move).clamped }
+        next.keys = keys.mapValues { key in
+            var key = key
+            key.outside = key.outside.map { ($0 + move).clamped }
+            return key
+        }
+        func squeezed(_ k: Double) -> BoardShape {
+            var shape = next
+            for corner in Self.corners {
+                shape[keyPath: corner] = (shape[keyPath: corner] + BoardPoint(x.squeeze, y.squeeze) * k).clamped
+            }
+            return shape
+        }
+        guard x.squeeze != 0 || y.squeeze != 0 else { return next.isUsable ? next : self }
+        if squeezed(1).isUsable { return squeezed(1) }
+        var low = 0.0, high = 1.0
+        for _ in 0..<12 {
+            let mid = (low + high) / 2
+            if squeezed(mid).isUsable { low = mid } else { high = mid }
+        }
+        return low > 0 ? squeezed(low) : next.isUsable ? next : self
+    }
+
+    private static var corners: [WritableKeyPath<BoardShape, BoardPoint>] { [\.topLeft, \.topRight, \.bottomRight, \.bottomLeft] }
+
     public mutating func setHeightScale(_ scale: Double) {
         guard scale.isFinite else {
             heightScale = 1

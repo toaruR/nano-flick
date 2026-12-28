@@ -56,8 +56,7 @@ final class BoardImageSettings: ObservableObject {
     /// クリップボードでキーボードに渡す。10 分で消え、ほかの端末には送られない。
     func send(reopen: Bool = true) {
         do {
-            let item: [String: Any] = [BoardImageStore.packageType: try store.package()]
-            UIPasteboard.general.setItems([item], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(600)])
+            KeyboardMail.send(try store.package(), as: BoardImageStore.packageType)
             sent = true
             errorMessage = nil
             if reopen { reopenRequests += 1 }
@@ -119,7 +118,7 @@ struct BoardImageSection: View {
         } header: {
             Text("盤面の背景画像")
         } footer: {
-            Text("背景画像を使うときだけ、設定でテナリフリックの「フルアクセスを許可」をオンにしてください。画像はクリップボードを通してキーボードに渡すので、クリップボードの中身が置き換わります。メモリが足りないときは、粗い画像にするか、画像なしで表示します。")
+            Text("背景画像を使うには、設定でテナリフリックの「フルアクセスを許可」をオンにしてください。画像はクリップボードを通してキーボードに渡すので、クリップボードの中身が置き換わります。メモリが足りないときは、粗い画像にするか、画像なしで表示します。")
         }
         .onChange(of: picked) { item in
             guard let item else { return }

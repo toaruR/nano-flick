@@ -56,9 +56,8 @@ final class BackgroundView: UIView {
         let type = BoardImageStore.packageType
         guard UIPasteboard.general.contains(pasteboardTypes: [type]),
               let data = UIPasteboard.general.data(forPasteboardType: type) else { return }
-        // 壊れていたら前の画像のまま。どちらでも、同じものを読み直さないように空にする
+        // 壊れていたら前の画像のまま
         try? BoardImageStore.own.install(package: data)
-        UIPasteboard.general.items = []
     }
 
     override func layoutSubviews() {

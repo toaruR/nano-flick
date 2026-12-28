@@ -387,6 +387,13 @@ public final class Composer {
         showReading(caret: min(reading.count, max(0, index)))
     }
 
+    /// 読みを直している間に入力欄の未確定をたたくと、iOS は知らせずに表示だけを消す。定期的に入れ直して戻す。
+    /// ふだんの変換中は、送信で空になった直後に入れ直すと文字が残るので、行わない。
+    public func restoreReading() {
+        guard readingCaret != nil, now() - lastEdit > Self.settleTime else { return }
+        target.setMarked(shown, caret: shownToCaret.utf16.count)
+    }
+
     private func showReading(caret: Int) {
         readingCaret = caret
         show(String(reading))
@@ -494,11 +501,14 @@ public final class Composer {
         if place == .withMarked { (includesMarked, wasPresent) = (true, true) }
         guard now() - lastEdit > Self.settleTime else { return false }
 
+        let isGone = hadText && !hasText
         let isLost = switch place {
         case .withMarked: false
+        // カーソルを読みの先頭に置くと、未確定を含む欄でも文脈は打ち始めと同じになる
+        case .withoutMarked where readingCaret == 0: isGone
         // 未確定を含まない欄では、文脈だけでは消えたかどうか分からない
-        case .withoutMarked: includesMarked || (hadText && !hasText)
-        case .elsewhere: wasPresent || (hadText && !hasText)
+        case .withoutMarked: includesMarked || isGone
+        case .elsewhere: wasPresent || isGone
         }
         if isLost {
             abandon()
@@ -520,6 +530,8 @@ public final class Composer {
         func isSame(_ a: String, _ b: String) -> Bool { !a.isEmpty && !b.isEmpty && (a.hasSuffix(b) || b.hasSuffix(a)) }
         if before == base { return .withoutMarked }
         if isSame(before, base + shownToCaret) { return .withMarked }
+        // カーソルを動かしても、前の位置までの文脈を返し続ける欄がある
+        if readingCaret != nil, (1...reading.count).contains(where: { before == base + String(reading.prefix($0)) }) { return .withMarked }
         return isSame(before, base) ? .withoutMarked : .elsewhere
     }
 

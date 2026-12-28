@@ -22,8 +22,8 @@ final class KeyboardUITests: XCTestCase {
             if globe.exists { globe.tap() } else { app.terminate(); app.launch(); field.tap() }
         }
         XCTAssertTrue(key("盤面を調整").exists, "テナリフリックのキーボードが出ない: " + app.debugDescription)
-        let ready = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "メモリ")).firstMatch
-        XCTAssertTrue(ready.waitForExistence(timeout: 60), "変換が始まらない")
+        let ready = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: key("変換を準備中"))
+        await fulfillment(of: [ready], timeout: 60)
     }
 
     override func tearDown() async throws {

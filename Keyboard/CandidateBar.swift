@@ -3,10 +3,12 @@
 import NanoFlickCore
 import UIKit
 
-/// 横に並べた候補。候補がないときは、試作の確認用にメモリと速さを出す。
+/// 横に並べた候補。候補がないときは、配列の切り替えと、設定でオンなら確認用のメモリと速さを出す。
 final class CandidateBar: UIView {
     var onAdjust: (() -> Void)?
     var onDismiss: (() -> Void)?
+    /// 盤面の形 (0 から) を選んだ。
+    var onSlot: ((Int) -> Void)?
     /// 読みの中の位置をたたいた。
     var onReadingCaret: ((Int) -> Void)?
     /// すべての候補の一覧を開く、または閉じる。
@@ -17,6 +19,7 @@ final class CandidateBar: UIView {
 
     private let meaning = UILabel()
     private let status = UILabel()
+    private let slots = UISegmentedControl(items: (1...ShapeSlots.count).map { "\($0)" })
     private let reading = ReadingStrip()
     private let report = UIButton(type: .custom)
     private let adjust = UIButton(type: .system)
@@ -39,13 +42,18 @@ final class CandidateBar: UIView {
         expand.addAction(UIAction { [weak self] _ in self?.onExpand?() }, for: .touchUpInside)
         report.addAction(UIAction { [weak self] _ in self?.onReport?() }, for: .touchDownRepeat)
         reading.onCaret = { [weak self] in self?.onReadingCaret?($0) }
-        for part in [list, reading, meaning, status, report, dismiss, adjust, expand] { addSubview(part) }
+        slots.accessibilityLabel = "盤面の配列"
+        slots.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onSlot?(self.slots.selectedSegmentIndex)
+        }, for: .valueChanged)
+        for part in [list, reading, meaning, status, report, slots, dismiss, adjust, expand] { addSubview(part) }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ state: CandidateState, reading edited: (text: String, caret: Int)?, meaning text: String?, status statusText: String, canAdjust: Bool, isExpanded: Bool) {
+    func show(_ state: CandidateState, reading edited: (text: String, caret: Int)?, meaning text: String?, status statusText: String, slot: Int, canAdjust: Bool, isExpanded: Bool) {
         let isEmpty = state.titles.isEmpty && edited == nil
         reading.isHidden = edited == nil
         if let edited { reading.show(edited.text, caret: edited.caret) }
@@ -57,6 +65,8 @@ final class CandidateBar: UIView {
         status.text = statusText
         adjust.isHidden = !(isEmpty && canAdjust)
         dismiss.isHidden = adjust.isHidden
+        slots.isHidden = adjust.isHidden
+        slots.selectedSegmentIndex = slot
         expand.isHidden = !(state.titles.count > 3 || isExpanded)
         expand.setImage(UIImage(systemName: isExpanded ? "chevron.up" : "chevron.down"), for: .normal)
         expand.accessibilityLabel = isExpanded ? "候補一覧を閉じる" : "すべての候補を表示"
@@ -72,7 +82,8 @@ final class CandidateBar: UIView {
         reading.frame = bounds
         meaning.frame = CGRect(x: 14, y: bounds.height - caption - 1, width: max(0, bounds.width - side - 18), height: caption)
         expand.frame = CGRect(x: bounds.width - 40, y: 0, width: 40, height: bounds.height)
-        status.frame = CGRect(x: 12, y: 0, width: max(0, bounds.width - 12 - 100), height: bounds.height)
+        slots.frame = CGRect(x: 6, y: 6, width: 108, height: bounds.height - 12)
+        status.frame = CGRect(x: 122, y: 0, width: max(0, bounds.width - 122 - 100), height: bounds.height)
         report.frame = status.frame
         dismiss.frame = CGRect(x: bounds.width - 96, y: 0, width: 48, height: bounds.height)
         adjust.frame = CGRect(x: bounds.width - 48, y: 0, width: 48, height: bounds.height)

@@ -409,6 +409,52 @@ final class ComposerTests {
         #expect(field.text == "日本")
     }
 
+    @Test(arguments: [false, true]) func caretAtTheStartOfTheReadingKeepsTheComposition(hidesMarked: Bool) {
+        field.hidesMarked = hidesMarked
+        let composer = makeComposer()
+        type("にほ", composer)
+        clock = 1
+        composer.dropIfLost()
+        composer.editReading()
+        composer.placeReadingCaret(0)
+        clock = 2
+        #expect(!composer.dropIfLost() && composer.isComposing)
+        // 送信などで本当に消えたら忘れる
+        field.marked = ""
+        #expect(composer.dropIfLost() && !composer.isComposing)
+    }
+
+    @Test func fieldThatReportsAnOldCaretKeepsTheComposition() {
+        let composer = makeComposer()
+        type("にほ", composer)
+        clock = 1
+        composer.dropIfLost()
+        composer.editReading()
+        composer.placeReadingCaret(1)
+        field.caret = 2
+        clock = 2
+        #expect(!composer.dropIfLost() && composer.isComposing)
+    }
+
+    @Test func readingHiddenByATapComesBack() {
+        let composer = makeComposer()
+        type("にほ", composer)
+        clock = 1
+        let shown = field.marked
+        field.marked = ""
+        composer.restoreReading()
+        #expect(field.marked == "") // ふだんの変換中は入れ直さない
+        field.marked = shown
+        composer.editReading()
+        composer.placeReadingCaret(1)
+        field.marked = ""
+        composer.restoreReading()
+        #expect(field.marked == "") // 打った直後は待つ
+        clock = 2
+        composer.restoreReading()
+        #expect(field.marked == "にほ" && field.caret == 1)
+    }
+
     @Test func correctedReadingIsCommittedAsItIs() {
         let composer = makeComposer()
         type("にほん", composer)

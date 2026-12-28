@@ -301,6 +301,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
 
     var onAction: ((KeyAction) -> Void)?
+    /// キーを押した瞬間。音や振動を出す。
+    var onPress: (() -> Void)?
     /// 「変換」を押したまま左右に動かした (右が正)。
     var onSlide: ((Int) -> Void)?
     var onSelect: ((String?) -> Void)?
@@ -473,7 +475,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         let press = Press(key: key, start: point)
         presses[touch] = press
         caps[key.slot]?.setPressed(.center)
-        UIDevice.current.playInputClick()
+        onPress?()
         switch key.action {
         case .delete, .moveCursor:
             onAction?(key.action)

@@ -222,4 +222,65 @@ struct BoardShapeTests {
             for y in stride(from: 0.0, through: 230, by: 11.5) { #expect(g.slot(at: BoardPoint(x, y)) != nil) }
         }
     }
+
+    @Test("空きのある向きには形を保ってずれ、縁で止まる")
+    func shiftKeepsTheShape() {
+        var s = BoardShape()
+        s.move(.topLeft, to: BoardPoint(0.2, 0.2))
+        s.move(.topRight, to: BoardPoint(0.8, 0.2))
+        s.move(.bottomRight, to: BoardPoint(0.8, 0.8))
+        s.move(.bottomLeft, to: BoardPoint(0.2, 0.8))
+        s.setAdjustment(KeyAdjustment(outside: BoardPoint(0.1, 0.5)), for: "enter")
+        let a = s.shifted(by: BoardPoint(0.1, -0.05))
+        #expect(abs(a.topLeft.x - 0.3) < 1e-9 && abs(a.bottomRight.x - 0.9) < 1e-9 && abs(a.topLeft.y - 0.15) < 1e-9)
+        #expect(abs(a.adjustment(for: "enter").outside!.x - 0.2) < 1e-9)
+        let b = s.shifted(by: BoardPoint(5, 5))
+        #expect(abs(b.topLeft.x - 0.4) < 1e-9 && abs(b.bottomRight.x - 1) < 1e-9 && abs(b.bottomRight.y - 1) < 1e-9)
+        #expect(s.shifted(by: BoardPoint(0, 0)) == s)
+    }
+
+    @Test("縁に付いている向きには、反対側を寄せて縮める")
+    func shiftSqueezesAtTheEdge() {
+        let a = BoardShape().shifted(by: BoardPoint(0.2, 0))
+        #expect(a.topLeft == BoardPoint(0.2, 0) && a.bottomLeft == BoardPoint(0.2, 1) && a.topRight == BoardPoint(1, 0))
+        let b = BoardShape().shifted(by: BoardPoint(-9, 9))
+        #expect(b.isUsable && b.topRight.x < 0.6 && b.topLeft.x == 0)
+        for start in [warped, curved] {
+            for d in [BoardPoint(0.3, 0.1), BoardPoint(-0.4, -0.4), BoardPoint(0, 2)] { #expect(start.shifted(by: d).isUsable) }
+        }
+    }
+
+    @Test("3 つの配列を別々に覚え、初めて選んだものは今の形を写す")
+    func shapeSlots() {
+        let name = "shape-slots-test", defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        var s = BoardShape()
+        s.setHeightScale(1.2)
+        let fresh = ShapeSlots(defaults)
+        fresh.select(1)
+        fresh.save(s, landscape: false)
+        fresh.select(0)
+        #expect(fresh.shape(landscape: false) == BoardShape()) // 1 つ目は、調整していなくても写さない
+        defaults.removePersistentDomain(forName: name)
+        defaults.set(s.encoded(), forKey: "board.portrait") // 配列が 1 つだった頃の保存
+        let slots = ShapeSlots(defaults)
+        #expect(slots.current == 0 && slots.shape(landscape: false) == s)
+        slots.select(1)
+        #expect(slots.current == 1 && slots.shape(landscape: false) == s && slots.shape(landscape: true) == BoardShape())
+        slots.save(BoardShape(), landscape: false)
+        slots.select(0)
+        #expect(slots.shape(landscape: false) == s)
+        slots.select(1)
+        #expect(slots.shape(landscape: false) == BoardShape())
+        slots.select(7)
+        #expect(slots.current == 1)
+    }
+
+    @Test("設定は、項目が足りなくても読める")
+    func settings() throws {
+        let old = try JSONDecoder().decode(KeyboardSettings.self, from: Data(#"{"haptics":true}"#.utf8))
+        #expect(old.haptics && old.clicks && !old.showsStatus)
+        #expect(try JSONDecoder().decode(KeyboardSettings.self, from: old.data) == old)
+    }
 }
