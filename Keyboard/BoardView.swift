@@ -139,7 +139,7 @@ private final class KeyCapView: UIView {
         case .delete: "delete.left"
         case .moveCursor(let steps): steps < 0 ? "arrow.left" : "arrow.right"
         case .nextKeyboard: "globe"
-        case .dismiss: "keyboard.chevron.compact.down"
+        case .symbols(.emoji): "face.smiling"
         case .shift where letterCase.isLocked: "capslock.fill"
         case .shift where letterCase.isUpper: "shift.fill"
         default: nil

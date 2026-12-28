@@ -57,20 +57,22 @@ final class FakeEditor: ClauseEditing {
 final class ComposerTests {
     private let editor = FakeEditor()
     private var lookup: LookupDictionary?
+    private var memory = ConversionMemory()
     private var field = FakeField()
     private var requests: [ConversionRequest] = []
     private var clock = 0.0
     private var isReady = true
 
     private func convert(_ reading: String) -> [String] {
-        ["にほん": ["日本", "二本", "にほん"], "にほ": ["二歩"], "がっこう": ["学校"]][reading] ?? ["<\(reading)>"]
+        ["にほん": ["日本", "二本", "にほん"], "にほ": ["二歩"], "がっこう": ["学校"],
+         "わたし": ["私", "渡し"], "わたしは": ["私は"], "わたしはに": ["私は二"]][reading] ?? ["<\(reading)>"]
     }
 
     private func makeComposer() -> Composer {
         Composer(target: field,
                  converter: .init(start: { [unowned self] in requests.append($0) },
                                   wait: { [unowned self] in isReady ? convert($0.reading) : nil }),
-                 editor: isReady ? editor : nil, lookup: lookup,
+                 editor: isReady ? editor : nil, lookup: lookup, memory: memory,
                  now: { [unowned self] in clock })
     }
 
@@ -144,6 +146,81 @@ final class ComposerTests {
         #expect(field.text == "二本")
         composer.choose(0)
         #expect(field.text == "二本")
+    }
+
+    @Test func chosenCandidateComesFirstNextTime() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.space()
+        composer.enter()
+        type("にほん", composer)
+        #expect(composer.candidates == ["二本", "日本", "にほん", "ニホン"])
+        composer.choose(1) // 選び直したほうを覚える
+        type("にほん", composer)
+        #expect(field.marked == "日本")
+    }
+
+    @Test func kanaIsRememberedAndKeptInsideSentences() {
+        let composer = makeComposer()
+        type("わたし", composer)
+        composer.choose(composer.candidates.firstIndex(of: "わたし")!)
+        type("わたし", composer)
+        #expect(field.marked == "わたし")
+        type("は", composer)
+        #expect(field.marked == "わたしは")
+        type("に", composer)
+        #expect(field.marked == "わたしは二")
+        composer.delete()
+        composer.choose(composer.candidates.firstIndex(of: "私は")!) // 漢字に戻す
+        type("わたしは", composer)
+        #expect(field.marked == "私は")
+        composer.commit()
+        type("わたしはに", composer)
+        #expect(field.marked == "私は二")
+    }
+
+    @Test func onlyExplicitChoicesAreRemembered() {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.enter()
+        type("にほん", composer)
+        composer.space()
+        composer.delete() // 選ぶのをやめた
+        composer.enter()
+        type("にほん", composer)
+        composer.choose(composer.candidates.firstIndex(of: "Japan")!)
+        type("にほ", composer)
+        composer.type("ん")
+        composer.choose(1) // 「にほ」の候補
+        #expect(memory.entries.isEmpty)
+    }
+
+    @Test func choiceSentWithoutEnterIsRemembered() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.space()
+        composer.abandon()
+        type("にほん", composer)
+        #expect(field.marked == "二本")
+    }
+
+    @Test func clauseChoicesAreRemembered() {
+        let composer = makeComposer()
+        type("にほんがすき", composer)
+        composer.moveClause(by: 1)
+        composer.choose(1)
+        composer.moveClause(by: -1)
+        composer.enter() // 先頭の文節だけを確定
+        composer.commit()
+        #expect(memory.text(for: "にほ") == "別")
+        type("にほんがすき", composer)
+        composer.moveClause(by: 1)
+        #expect(composer.choices.prefix(2) == ["<にほ>", "別"])
+        composer.space()
+        composer.commit()
+        type("にほんがすき", composer)
+        #expect(field.marked == "別<んが><すき>")
     }
 
     @Test func deleteToEmptyLeavesNothing() {
@@ -311,6 +388,56 @@ final class ComposerTests {
         #expect(composer.dropIfLost())
     }
 
+    @Test(arguments: [false, true]) func readingIsCorrectedInTheMiddle(hidesMarked: Bool) {
+        field.hidesMarked = hidesMarked
+        let composer = makeComposer()
+        type("にん", composer)
+        composer.editReading()
+        #expect(field.marked == "にん" && field.caret == 2 && composer.choices.isEmpty)
+        composer.moveCursor(by: -1)
+        clock = 5
+        #expect(!composer.dropIfLost())
+        composer.type("は")
+        #expect(field.marked == "にはん" && field.caret == 2)
+        composer.modifyLast()
+        #expect(field.marked == "にばん")
+        composer.delete()
+        composer.type("ほ")
+        composer.space()
+        #expect(field.marked == "日本" && composer.readingCaret == nil && composer.selected == nil)
+        composer.enter()
+        #expect(field.text == "日本")
+    }
+
+    @Test func correctedReadingIsCommittedAsItIs() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.space()
+        composer.editReading()
+        composer.placeReadingCaret(-3)
+        composer.delete()
+        #expect(field.marked == "にほん" && field.caret == 0)
+        composer.placeReadingCaret(99)
+        composer.receive(["古い"], for: requests.last!.id)
+        composer.converterReady()
+        #expect(composer.readingCaret == 3 && field.marked == "にほん")
+        composer.enter()
+        #expect(field.text == "にほん" && composer.readingCaret == nil)
+    }
+
+    @Test func deletingTheWholeReadingEndsTheComposition() {
+        let composer = makeComposer()
+        type("にほ", composer)
+        composer.editReading()
+        composer.delete()
+        composer.placeReadingCaret(0)
+        composer.delete()
+        #expect(field.marked == "に" && composer.isComposing)
+        composer.moveCursor(by: 1)
+        composer.delete()
+        #expect(field.marked.isEmpty && !composer.isComposing && composer.readingCaret == nil)
+    }
+
     @Test func arrowsMoveTheCaretWhenNothingIsComposed() {
         let composer = makeComposer()
         composer.moveCursor(by: -1)
@@ -345,7 +472,7 @@ final class ComposerTests {
         count = field.log.count
         composer.insertDirectly("！")
         #expect(field.log.count == count + 1)
-        #expect(field.text.hasSuffix("日本！"))
+        #expect(field.text.hasSuffix("二本！")) // すぐ前に選んだ表記
 
         for start in [{ composer.space() }, { composer.moveCursor(by: -1) }, { composer.moveClause(by: 1) }] {
             type("にほん", composer, answer: false)

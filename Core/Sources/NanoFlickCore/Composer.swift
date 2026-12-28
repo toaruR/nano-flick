@@ -30,6 +30,8 @@ public struct ConversionRequest: Sendable, Equatable {
 public struct Clause: Sendable, Equatable {
     public let length: Int
     public var text: String
+    /// 別の表記を選んだときの、元の表記。
+    var plain: String?
 
     public init(length: Int, text: String) {
         self.length = length
@@ -84,11 +86,13 @@ public final class Composer {
     /// 直している文節。
     public private(set) var clause: Int?
     private var clauseOptions: [String] = []
+    /// 読みを直している間の、読みの中のカーソル。入力欄には変換前のかなを見せる。
+    public private(set) var readingCaret: Int?
     public var onUpdate: (() -> Void)?
     public var isComposing: Bool { !reading.isEmpty }
 
     /// 候補の帯に出すもの。文節を直している間は、その文節の候補。
-    public var choices: [String] { !isComposing ? completions : clause == nil ? candidates : clauseOptions }
+    public var choices: [String] { !isComposing ? completions : readingCaret != nil ? [] : clause == nil ? candidates : clauseOptions }
     public var chosen: Int? {
         guard let clause else { return selected }
         return clauseOptions.firstIndex(of: clauses[clause].text)
@@ -99,12 +103,15 @@ public final class Composer {
         return text.flatMap { lookup?.meaning(of: $0) }
     }
     /// 直している文節より前と、その文節の表記。カーソルはこの終わりに置く。
-    private var shownToCaret: String { clause.map { joined(...$0) } ?? shown }
+    private var shownToCaret: String { readingCaret.map { String(reading.prefix($0)) } ?? clause.map { joined(...$0) } ?? shown }
 
     private unowned let target: TextTarget
     private let converter: Converter
     private let editor: ClauseEditing?
     private let lookup: LookupDictionary?
+    private let memory: ConversionMemory?
+    /// 前に選んだ表記を先頭に出さなかった場合の、最初の候補。
+    private var plain = ""
     /// 候補のうち、変換エンジンが返した数。
     private var converted = 0
     private var hasAll = false
@@ -129,11 +136,12 @@ public final class Composer {
     private var hadText = false
 
     public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil, lookup: LookupDictionary? = nil,
-                now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+                memory: ConversionMemory? = nil, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         self.target = target
         self.converter = converter
         self.editor = editor
         self.lookup = lookup
+        self.memory = memory
         self.now = now
     }
 
@@ -141,6 +149,12 @@ public final class Composer {
 
     public func type(_ c: Character) {
         dropIfLost()
+        if let caret = readingCaret {
+            guard reading.count < Self.maxReading else { return }
+            reading.insert(c, at: caret)
+            showReading(caret: caret + 1)
+            return
+        }
         if selected != nil || clause != nil || reading.count >= Self.maxReading { commit() }
         if !isComposing {
             // 記号だけを変換しても意味がないので、文の途中でなければそのまま入れる
@@ -180,6 +194,12 @@ public final class Composer {
             edited(context: nil)
             return
         }
+        if let caret = readingCaret {
+            guard caret > 0, let next = Kana.next(after: reading[caret - 1]) else { return }
+            reading[caret - 1] = next
+            showReading(caret: caret)
+            return
+        }
         guard selected == nil, clause == nil, let next = Kana.next(after: reading.last!) else { return }
         reading[reading.count - 1] = next
         replaceReading()
@@ -193,6 +213,13 @@ public final class Composer {
             edited(context: nil)
             return
         }
+        if let caret = readingCaret, reading.count > 1 {
+            guard caret > 0 else { return }
+            reading.remove(at: caret - 1)
+            showReading(caret: caret - 1)
+            return
+        }
+        if readingCaret == 0 { return }
         if selected != nil || clause != nil {
             // 候補選びや文節の直しをやめて、最初の変換に戻す
             selected = nil
@@ -219,10 +246,18 @@ public final class Composer {
             insertDirectly(" ")
             return
         }
+        if readingCaret != nil {
+            // 直した読みを変換し直す
+            readingCaret = nil
+            requestConversion()
+            settle(showing: false)
+            show(shown)
+            return
+        }
         settle(showing: false)
         if let clause {
             guard let chosen, clauseOptions.count > 1 else { return }
-            clauses[clause].text = clauseOptions[(chosen + 1) % clauseOptions.count]
+            pick(clauseOptions[(chosen + 1) % clauseOptions.count], for: clause)
             showClauses()
             return
         }
@@ -247,6 +282,7 @@ public final class Composer {
         let head = joined(...clause), rest = clauses[(clause + 1)...].map(\.text).joined()
         let left = Array(reading.dropFirst(clauses[...clause].reduce(0) { $0 + $1.length }))
         let before = context + head
+        learnClauses(through: clause)
         reset()
         target.insert(head)
         base = before
@@ -261,7 +297,7 @@ public final class Composer {
         dropIfLost()
         if let clause {
             guard clauseOptions.indices.contains(index) else { return }
-            clauses[clause].text = clauseOptions[index]
+            pick(clauseOptions[index], for: clause)
             if clause + 1 < clauses.count { focus(clause + 1) } else { showClauses() }
             return
         }
@@ -274,6 +310,8 @@ public final class Composer {
             return
         }
         guard candidates.indices.contains(index) else { return }
+        // 変換を待っている間の候補は、今の読みのものではないので覚えない
+        selected = isWaiting ? nil : index
         isWaiting = false
         shown = candidates[index]
         commit()
@@ -281,7 +319,7 @@ public final class Composer {
 
     /// 候補の一覧を開いた。読み全体の候補をすべて加える。
     public func loadAll() {
-        guard isComposing, clause == nil, !hasAll else { return }
+        guard isComposing, clause == nil, readingCaret == nil, !hasAll else { return }
         settle()
         hasAll = true
         let request = ConversionRequest(id: requestId, context: context, reading: String(reading))
@@ -307,7 +345,9 @@ public final class Composer {
             moveCaret(by: step)
             return
         }
-        if let clause {
+        if let caret = readingCaret {
+            placeReadingCaret(caret + step)
+        } else if let clause {
             resize(clause, by: step)
         } else if openClauses() {
             resize(0, by: step < 0 ? reading.count - 1 - clauses[0].length : step)
@@ -322,11 +362,35 @@ public final class Composer {
             moveCaret(by: step)
             return
         }
-        if let clause {
+        if let caret = readingCaret {
+            placeReadingCaret(caret + step)
+        } else if let clause {
             focus(min(clauses.count - 1, max(0, clause + step)))
         } else if openClauses() {
             focus(step < 0 ? clauses.count - 1 : 0)
         }
+    }
+
+    /// 未確定を変換前のかなに戻し、途中を直せるようにする。「変換」で変換し直し、「確定」でかなのまま確定する。
+    public func editReading() {
+        dropIfLost()
+        guard isComposing, readingCaret == nil else { return }
+        // 待っている変換の結果が、後から表示を変えないようにする
+        settle(showing: false)
+        leaveClauses()
+        selected = nil
+        showReading(caret: reading.count)
+    }
+
+    public func placeReadingCaret(_ index: Int) {
+        guard isComposing, readingCaret != nil else { return }
+        showReading(caret: min(reading.count, max(0, index)))
+    }
+
+    private func showReading(caret: Int) {
+        readingCaret = caret
+        show(String(reading))
+        onUpdate?()
     }
 
     private func moveCaret(by step: Int) {
@@ -342,7 +406,9 @@ public final class Composer {
             show(shown)
             return false
         }
-        clauses = opened
+        clauses = keepingKana(opened, from: 0)
+        // 全体で 1 つなら、前に選んだ表記も含めて、今見せているもののままにする
+        if clauses.count == 1 { clauses[0].text = shown }
         selected = nil
         return true
     }
@@ -350,7 +416,7 @@ public final class Composer {
     private func resize(_ index: Int, by delta: Int) {
         guard delta != 0, let next = editor?.resizeClause(index, by: delta), next.count > index else { return }
         // 前の文節で選んだ表記は残す
-        clauses = Array(clauses[..<index] + next[index...])
+        clauses = Array(clauses[..<index] + keepingKana(next, from: index)[index...])
         focus(index)
     }
 
@@ -358,8 +424,12 @@ public final class Composer {
         clause = index
         clauseOptions = editor?.clauseOptions(index) ?? []
         if !clauseOptions.contains(clauses[index].text) { clauseOptions.insert(clauses[index].text, at: 0) }
-        let start = clauses[..<index].reduce(0) { $0 + $1.length }
-        let kana = String(reading[start..<start + clauses[index].length])
+        let kana = reading(of: index, in: clauses)
+        if let known = memory?.text(for: kana), known != clauses[index].text {
+            // 次の「変換」で出るように、今の表記のすぐ後ろに置く
+            clauseOptions.removeAll { $0 == known }
+            clauseOptions.insert(known, at: clauseOptions.firstIndex(of: clauses[index].text)! + 1)
+        }
         clauseOptions += extras(kana, clauseOptions).filter { !clauseOptions.contains($0) }
         showClauses()
     }
@@ -367,6 +437,25 @@ public final class Composer {
     private func showClauses() {
         show(clauses.map(\.text).joined())
         onUpdate?()
+    }
+
+    private func reading(of index: Int, in clauses: [Clause]) -> String {
+        let start = clauses[..<index].reduce(0) { $0 + $1.length }
+        return String(reading[start..<start + clauses[index].length])
+    }
+
+    private func pick(_ text: String, for index: Int) {
+        clauses[index].plain = clauses[index].plain ?? clauses[index].text
+        clauses[index].text = text
+    }
+
+    private func keepingKana(_ clauses: [Clause], from start: Int) -> [Clause] {
+        guard let memory else { return clauses }
+        var clauses = clauses
+        for i in start..<clauses.count {
+            clauses[i].text = memory.keepingKana(clauses[i].text, reading: reading(of: i, in: clauses))
+        }
+        return clauses
     }
 
     private func joined(_ range: PartialRangeThrough<Int>) -> String { clauses[range].map(\.text).joined() }
@@ -389,7 +478,7 @@ public final class Composer {
 
     /// 変換の準備ができた。それまでに打った分を変換し直す。
     public func converterReady() {
-        if isComposing, selected == nil, clause == nil { requestConversion() }
+        if isComposing, selected == nil, clause == nil, readingCaret == nil { requestConversion() }
     }
 
     // MARK: - 入力欄の変化
@@ -440,6 +529,7 @@ public final class Composer {
         committedContext = nil
         setWord("")
         guard isComposing else { return }
+        learn()
         reset()
         target.unmark()
         onUpdate?()
@@ -450,6 +540,40 @@ public final class Composer {
         if isComposing { abandon() } else { target.unmark() }
         setWord("")
         committedContext = nil
+    }
+
+    // MARK: - 前に選んだ表記
+
+    /// 自分で選んだ表記を覚える。選ばずに確定した変換は、文脈で変わるので覚えない。
+    private func learn() {
+        guard let memory else { return }
+        let kana = String(reading)
+        if !clauses.isEmpty {
+            let text = clauses.map(\.text).joined()
+            if text != plain { memory.learn(kana, as: text, insteadOf: plain) }
+            learnClauses(through: clauses.count - 1)
+            return
+        }
+        guard let selected else { return }
+        let text = candidates[selected]
+        // 英訳や絵文字などの添えものは、次も先頭に出ると邪魔になる
+        guard selected < converted || text == kana || text == Kana.katakana(kana) else { return }
+        if selected > 0 || memory.text(for: kana) == text { memory.learn(kana, as: text, insteadOf: plain) }
+    }
+
+    private func learnClauses(through last: Int) {
+        for index in 0...last {
+            guard let plain = clauses[index].plain, plain != clauses[index].text else { continue }
+            memory?.learn(reading(of: index, in: clauses), as: clauses[index].text, insteadOf: plain)
+        }
+    }
+
+    /// 前に選んだ表記を、変換の結果の先頭に加える。
+    private func recalling(_ results: [String], _ kana: String) -> [String] {
+        plain = results.first ?? ""
+        guard let memory else { return results }
+        plain = memory.keepingKana(plain, reading: kana)
+        return [memory.text(for: kana) ?? "", plain, memory.replacingWords(plain, reading: kana)] + results
     }
 
     // MARK: - 内部
@@ -528,7 +652,7 @@ public final class Composer {
         let kana = String(reading)
         var seen = Set<String>()
         hasAll = false
-        let results = results.filter { !$0.isEmpty && seen.insert($0).inserted }
+        let results = recalling(results, kana).filter { !$0.isEmpty && seen.insert($0).inserted }
         converted = results.count
         let first = results + [kana, Kana.katakana(kana)].filter { seen.insert($0).inserted }
         // 名指しで探している漢字と顔文字は、最初の変換のすぐ後ろに置く
@@ -545,6 +669,7 @@ public final class Composer {
     /// 確定した語の後ろに同じ語が未確定で残ることがある。
     private func finish(with suffix: String) {
         settle(showing: false)
+        learn()
         let text = shown + suffix, before = context + text
         reset()
         target.insert(text)
@@ -554,9 +679,11 @@ public final class Composer {
 
     private func reset() {
         leaveClauses()
+        readingCaret = nil
         reading = []
         candidates = []
         converted = 0
+        plain = ""
         hasAll = false
         selected = nil
         shown = ""

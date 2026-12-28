@@ -9,12 +9,21 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private static let engine = NanoEngine()
     private static let dictionaries = Bundle(for: KeyboardViewController.self).bundleURL.appendingPathComponent("Dictionaries")
     private static let lookup = LookupDictionary(directory: dictionaries)
+    private static let memoryKey = "conversions"
+    /// 前に選んだ表記。キーボード自身の領域に保存する。
+    private static let memory: ConversionMemory = {
+        let memory = ConversionMemory()
+        memory.onChange = { UserDefaults.standard.set($0, forKey: KeyboardViewController.memoryKey) }
+        return memory
+    }()
     private static let barHeight = CGFloat(KeyboardSize.bar)
 
     private let board = BoardView()
     private let bar = CandidateBar()
     private let adjustBar = AdjustBar()
     private let panel = CandidatePanel()
+    private let symbols = SymbolPanel()
+    private var symbolKind: SymbolKind?
     private var candidates = CandidateState()
     private var isExpanded = false
     private let background = BackgroundView()
@@ -42,7 +51,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             }
         },
         wait: { Self.engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
-    ), editor: Self.engine, lookup: Self.lookup)
+    ), editor: Self.engine, lookup: Self.lookup, memory: Self.memory)
 
     // MARK: - 画面
 
@@ -57,7 +66,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             anchor.topAnchor.constraint(equalTo: view.topAnchor), anchor.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             anchor.leadingAnchor.constraint(equalTo: view.leadingAnchor), anchor.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        for part in [background, bar, adjustBar, board, panel] { view.addSubview(part) }
+        for part in [background, bar, adjustBar, board, panel, symbols] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0) }
         board.onSlide = { [weak self] steps in
             self?.composer.moveClause(by: steps)
@@ -89,6 +98,14 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             self?.isExpanded = false
             self?.refresh()
         }
+        symbols.onChoose = { [weak self] in self?.enterSymbol($0) }
+        symbols.onDelete = { [weak self] in self?.perform(.delete) }
+        symbols.onClose = { [weak self] in
+            self?.closeSymbols()
+            self?.refresh()
+        }
+        bar.onReadingCaret = { [weak self] in self?.composer.placeReadingCaret($0) }
+        bar.onDismiss = { [weak self] in self?.perform(.dismiss) }
         composer.onUpdate = { [weak self] in self?.refresh() }
 
         let model = Bundle(for: Self.self).bundleURL.appendingPathComponent("model").path
@@ -108,6 +125,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         isLandscape = screenIsLandscape
         shape = loadShape()
         composer.enterField()
+        // 別のアプリで動いているキーボードが覚えた分も使う
+        Self.memory.load(UserDefaults.standard.data(forKey: Self.memoryKey))
         if hasFullAccess { BackgroundView.receive() }
         if engineState != Self.preparing { showBackground() }
         updateHeight()
@@ -126,6 +145,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         watch = nil
         composer.abandon()
         isExpanded = false
+        closeSymbols()
         stopAdjusting()
         background.clear()
     }
@@ -141,12 +161,14 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         bar.frame = CGRect(x: area.minX, y: area.minY, width: area.width, height: Self.barHeight)
         adjustBar.frame = bar.frame
         panel.frame = CGRect(x: area.minX, y: area.minY + Self.barHeight, width: area.width, height: max(0, area.height - Self.barHeight - 3))
+        symbols.frame = panel.frame
         board.frame = CGRect(x: area.minX + 3, y: area.minY + Self.barHeight, width: area.width - 6, height: max(0, area.height - Self.barHeight - 3))
     }
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         Self.engine.releaseCaches()
+        closeSymbols()
         background.clear()
         refresh()
     }
@@ -215,7 +237,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         adjustBar.isHidden = adjusting == nil
         if let adjusting {
             adjustBar.show(target: adjusting, canScale: adjusting == .board || selectedSlot != nil, canUndo: !undoStack.isEmpty,
-                           canReset: resetShape() != shape)
+                           canReset: resetShape() != shape, canForget: !Self.memory.isEmpty)
         }
         let memory = NanoEngine.memory
         func mb(_ bytes: Int) -> String { String(format: "%.0f", Double(bytes) / 1_048_576) }
@@ -234,11 +256,12 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     private func showCandidates(status: String = "") {
-        bar.show(candidates, meaning: composer.meaning, status: status, canAdjust: !composer.isComposing, isExpanded: isExpanded)
+        bar.show(candidates, reading: composer.readingCaret.map { (String(composer.reading), $0) }, meaning: composer.meaning, status: status, canAdjust: !composer.isComposing, isExpanded: isExpanded)
         panel.isHidden = !isExpanded
-        board.isHidden = isExpanded
+        let isCovered = isExpanded || symbolKind != nil
+        board.isHidden = isCovered
         // 一覧の文字が画像に埋もれないようにする
-        background.isHidden = isExpanded || background.keyOpacity == nil
+        background.isHidden = isCovered || background.keyOpacity == nil
         if isExpanded { panel.show(candidates, meaning: composer.meaning) }
     }
 
@@ -249,6 +272,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         case .kana(let c): composer.type(c)
         case .text(let text):  composer.insertDirectly(letterCase.apply(to: text))
         case .modifyKana: composer.modifyLast()
+        case .editReading: composer.editReading()
         case .shift: letterCase.press(at: ProcessInfo.processInfo.systemUptime)
         case .moveCursor(let step): composer.moveCursor(by: step)
         case .delete: composer.delete()
@@ -257,6 +281,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         case .switchLayout(let next):
             layout = next
             letterCase = LetterCase()
+        case .symbols(let kind):
+            composer.commit()
+            openSymbols(kind)
         case .nextKeyboard:
             composer.commit()
             advanceToNextInputMode()
@@ -264,6 +291,42 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             composer.commit()
             dismissKeyboard()
         }
+        refresh()
+    }
+
+    // MARK: - 絵文字と顔文字
+
+    private func recentSymbols(_ kind: SymbolKind) -> RecentSymbols {
+        RecentSymbols(UserDefaults.standard.stringArray(forKey: "recent.\(kind.rawValue)") ?? [])
+    }
+
+    /// この端末で出せる絵文字の版。
+    private static var emojiVersion: Double {
+        if #available(iOS 18.4, *) { return 16 }
+        if #available(iOS 17.4, *) { return 15.1 }
+        if #available(iOS 16.4, *) { return 15 }
+        return 14
+    }
+
+    private func openSymbols(_ kind: SymbolKind) {
+        symbolKind = kind
+        Self.engine.releaseCaches()
+        symbols.show(kind, groups: Self.lookup.symbolGroups(kind, recent: recentSymbols(kind), maxEmojiVersion: Self.emojiVersion))
+    }
+
+    private func closeSymbols() {
+        symbolKind = nil
+        symbols.hide()
+    }
+
+    private func enterSymbol(_ text: String) {
+        guard let symbolKind else { return }
+        UIDevice.current.playInputClick()
+        // 「最近」の並びは、次に開いたときに変える。続けて押すときに動かないようにするため
+        var recent = recentSymbols(symbolKind)
+        recent.use(text)
+        UserDefaults.standard.set(recent.items, forKey: "recent.\(symbolKind.rawValue)")
+        composer.insertDirectly(text)
         refresh()
     }
 
@@ -286,6 +349,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         bar.onAdjust = { [weak self] in
             guard let self else { return }
             self.composer.commit()
+            self.closeSymbols()
             self.adjusting = .board
             self.refresh()
         }
@@ -324,6 +388,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         adjustBar.onUndo = { [weak self] in
             guard let self, let last = self.undoStack.popLast() else { return }
             self.apply(last)
+        }
+        adjustBar.onForget = { [weak self] in
+            Self.memory.clear()
+            self?.refresh()
         }
         adjustBar.onDone = { [weak self] in
             self?.stopAdjusting()

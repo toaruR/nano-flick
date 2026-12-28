@@ -29,6 +29,15 @@ public enum Kana {
         c == "ー" || ("ぁ"..."ゖ").contains(c)
     }
 
+    /// ひらがなとカタカナだけの語。
+    static func isAllKana(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { (0x3041...0x3096).contains($0.value) || (0x30A1...0x30FC).contains($0.value) }
+    }
+
+    static func isKanji(_ c: Character) -> Bool {
+        c == "々" || c.unicodeScalars.first!.properties.isIdeographic
+    }
+
     public static func katakana(_ text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.map {
             (0x3041...0x3096).contains($0.value) ? Unicode.Scalar($0.value + 0x60)! : $0

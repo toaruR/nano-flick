@@ -14,6 +14,7 @@
 | `words/laws` | 法律名 | [e-Gov 法令検索](https://laws.e-gov.go.jp/)（デジタル庁）を加工 | 公共データ利用規約 1.0 |
 | `lookup/english` | 英単語の続き | [SCOWL](http://wordlist.aspell.net/) 2020.12.07 | 独自の許諾（`scowl.txt`） |
 | `lookup/emoji`、`lookup/countries` | 絵文字、国名 | [Unicode CLDR](https://github.com/unicode-org/cldr) 47 | Unicode License v3 |
+| `lookup/emoji-groups` | 絵文字の一覧の種類と並び | [emojibase-data](https://github.com/milesj/emojibase) 16.0.3 の `ja/data.json` | MIT（`emojibase.txt`） |
 | `lookup/kaomoji` | 顔文字 | [Mozc](https://github.com/google/mozc) の `src/data/emoticon/emoticon.tsv`（83e3c2b） | BSD-3-Clause（`mozc.txt`） |
 | `radicals.tsv` | 部首の呼び名 | このリポジトリで書いたもの | MIT |
 
@@ -32,5 +33,6 @@
 | `IDiME.tsv` | IDiME のリポジトリ |
 | `laws-0.json`、`laws-500.json`、… | `https://laws.e-gov.go.jp/api/2/laws?limit=500&offset=0&law_type=Act` |
 | `emoticon.tsv` | Mozc のリポジトリ |
+| `emojibase-ja.json` | npm の `emojibase-data` 16.0.3 の `ja/data.json` |
 | `scowl/` | SCOWL を展開したもの |
 | `cldr-ann-ja.xml`、`cldr-annd-ja.xml`、`cldr-ja.xml`、`cldr-en.xml` | CLDR の `common/annotations/ja.xml`、`common/annotationsDerived/ja.xml`、`common/main/ja.xml`、`common/main/en.xml` |

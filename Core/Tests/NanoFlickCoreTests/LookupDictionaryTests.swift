@@ -13,6 +13,7 @@ func makeLookup() -> LookupDictionary {
         "countries": ["日本\tJapan;🇯🇵"],
         "emoji": ["りんご\t🍎;🍏", "日本\t🗾"],
         "kaomoji": ["かおもじ\t(^o^)", "かおもじ\t;-)", "にほん\t(^o^)"],
+        "emoji-groups": ["0\t1\t😀", "0\t0.6\t😁", "0\t16\t🫩", "9\t2\t🇯🇵"],
         "meanings": ["日本\t東アジアの国", "日曜\t週の最初の日"],
         "radicals": ["かける\t欠\t", "き\t木\t", "ごんべん\t言\t*", "ひへん\t日\t*", "ひへん\t火\t*", "ふるとり\t隹\t*"],
         "kanji-parts": ["語\t言五口", "誰\t言隹", "焼\t火十儿", "明\t日月"],
@@ -45,6 +46,32 @@ func makeLookup() -> LookupDictionary {
         #expect(lookup.extras(reading: "x", surfaces: ["y"]).isEmpty)
         #expect(lookup.meaning(of: "日本") == "東アジアの国")
         #expect(lookup.meaning(of: "日") == nil)
+    }
+
+    @Test func symbolGroups() {
+        let lookup = makeLookup()
+        var recent = RecentSymbols()
+        #expect(lookup.symbolGroups(.emoji, recent: recent, maxEmojiVersion: 15).map(\.items) == [["😀", "😁"], ["🇯🇵"]])
+        #expect(lookup.symbolGroups(.emoji, recent: recent, maxEmojiVersion: 16)[0].items == ["😀", "😁", "🫩"])
+        recent.use("(^o^)")
+        recent.use(";-)")
+        recent.use("(^o^)")
+        let groups = lookup.symbolGroups(.kaomoji, recent: recent, maxEmojiVersion: 15)
+        #expect(groups.map(\.title) == ["最近", "すべて"])
+        #expect(groups[0].items == ["(^o^)", ";-)"])
+        for i in 0..<100 { recent.use("\(i)") }
+        #expect(recent.items.count == RecentSymbols.limit && recent.items[0] == "99")
+        #expect(RecentSymbols(recent.items) == recent)
+    }
+
+    @Test(arguments: [true, false]) func symbolKeysReplaceTheCloseKey(needsGlobe: Bool) {
+        for id in LayoutId.allCases {
+            let keys = Layouts.keys(id, needsGlobe: needsGlobe, isComposing: false, enterLabel: "改行")
+            #expect(keys.contains { $0.action == .symbols(.emoji) } && keys.contains { $0.action == .symbols(.kaomoji) })
+            #expect(!keys.contains { $0.action == .dismiss })
+            #expect(Set(keys.map(\.slot)).count == keys.count)
+            #expect(abs(keys.reduce(0) { $0 + $1.rect.width * $1.rect.height } - 1) < 1e-9) // 重なりも空きもない
+        }
     }
 
     @Test func radicals() {

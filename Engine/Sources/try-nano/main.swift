@@ -83,6 +83,30 @@ func run() throws {
     composer.enter()
     check(!composer.isComposing, "選んで確定: " + field.text)
 
+    // 前に選んだ表記
+    let remembering = Composer(target: field, converter: .init(
+        start: { _ in },
+        wait: { engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
+    ), editor: engine, memory: ConversionMemory())
+    func shown(_ reading: String) -> String {
+        field.text = ""
+        remembering.enterField()
+        for c in reading { remembering.type(c) }
+        remembering.settle()
+        return field.marked
+    }
+    for (reading, sentence) in [("わたし", "わたしはがくせいです"), ("はし", "はしをわたる")] {
+        print("     はじめ:", shown(sentence))
+        _ = shown(reading)
+        let kana = remembering.candidates.firstIndex(of: reading)!
+        remembering.choose(kana)
+        check(shown(reading) == reading, "かなを覚えた: " + remembering.candidates.prefix(4).joined(separator: " / "))
+        print("     文の中:", shown(sentence))
+        remembering.moveClause(by: 1)
+        print("     文節:", remembering.clauses.map(\.text).joined(separator: "|"), remembering.choices.prefix(4).joined(separator: " / "))
+        remembering.enter()
+    }
+
     // 辞書
     if dictionaries != nil {
         for (reading, wanted) in [("りんご", "apple"), ("にほん", "🇯🇵"), ("えがお", "😻"), ("にこにこ", "😊"), ("ごんべんにふるとり", "誰"),

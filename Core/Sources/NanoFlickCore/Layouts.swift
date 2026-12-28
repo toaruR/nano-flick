@@ -13,6 +13,8 @@ public enum KeyAction: Sendable, Equatable {
     case text(String)
     /// 直前のかなを濁点、半濁点、小書きに順送りする。
     case modifyKana
+    /// 未確定を変換前のかなに戻して、途中を直す。
+    case editReading
     case shift
     case delete
     case space
@@ -22,6 +24,8 @@ public enum KeyAction: Sendable, Equatable {
     case switchLayout(LayoutId)
     case nextKeyboard
     case dismiss
+    /// 絵文字や顔文字の一覧を開く。
+    case symbols(SymbolKind)
 }
 
 public enum FlickDirection: Sendable, CaseIterable {
@@ -141,7 +145,9 @@ public enum Layouts {
         var keys = [
             toLayout(0, id == .number ? .kana : .number),
             toLayout(1, id == .abc ? .kana : .abc),
-            FlickKey("side2", 0, 2, rows: needsGlobe ? 1 : 2, "閉じる", .dismiss, name: "キーボードを閉じる"),
+            FlickKey("side2", 0, 2, columns: needsGlobe ? 0.5 : 1, "☺", .symbols(.emoji), name: "絵文字"),
+            FlickKey("kaomoji", needsGlobe ? 0.5 : 0, needsGlobe ? 2 : 3, columns: needsGlobe ? 0.5 : 1, isComposing ? "読み" : "^_^",
+                     isComposing ? .editReading : .symbols(.kaomoji), name: isComposing ? "読みを直す" : "顔文字"),
             FlickKey("delete", 4, 0, "⌫", .delete, name: "削除"),
             FlickKey("space", 4, 1, isComposing ? "変換" : "空白", .space),
             FlickKey("left", 4, 2, columns: 0.5, "←", .moveCursor(-1), name: "カーソルを左へ"),

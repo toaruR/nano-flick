@@ -65,7 +65,7 @@ struct SortedTable {
 
 /// 変換エンジンの外で引く辞書。英訳、国名、絵文字、顔文字、意味、部首、英単語。無いファイルの分は何も返さない。
 public final class LookupDictionary {
-    private let translations, countries, emoji, meanings, radicals, kanjiParts, english, kaomoji: SortedTable?
+    private let translations, countries, emoji, meanings, radicals, kanjiParts, english, kaomoji, emojiGroups: SortedTable?
 
     public init(directory: URL) {
         func table(_ name: String) -> SortedTable? { SortedTable(url: directory.appendingPathComponent(name + ".tsv")) }
@@ -77,6 +77,7 @@ public final class LookupDictionary {
         kanjiParts = table("kanji-parts")
         english = table("english")
         kaomoji = table("kaomoji")
+        emojiGroups = table("emoji-groups")
     }
 
     /// 変換結果に添える候補。surfaces は上位の変換結果で、前にあるものほど優先する。
@@ -96,6 +97,15 @@ public final class LookupDictionary {
     }
 
     func kaomoji(_ reading: String) -> [String] { kaomoji?.values(for: reading) ?? [] }
+
+    /// 種類 key の絵文字のうち、版が maxVersion までのもの。
+    func emojiList(_ key: String, maxVersion: Double) -> [String] {
+        (emojiGroups?.values(for: key) ?? []).compactMap { row in
+            let columns = row.split(separator: "\t")
+            guard columns.count == 2, let version = Double(columns[0]), version <= maxVersion else { return nil }
+            return String(columns[1])
+        }
+    }
 
     func meaning(of surface: String) -> String? { meanings?.values(for: surface).first }
 

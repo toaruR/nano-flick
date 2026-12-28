@@ -191,6 +191,13 @@ def cldr():
     write_lookup("countries", [(name, f"{names[code]};{flag(code)}") for code, name in japanese.items() if code in names])
 
 
+def emoji_groups():
+    """一覧に出す絵文字。種類の番号ごとに、決まった順で並べる。版は、古い iOS で出せないものを隠すために使う。"""
+    items = [e for e in json.loads((SRC / "emojibase-ja.json").read_text("utf-8")) if e.get("group", 2) != 2]
+    items.sort(key=lambda e: e["order"])
+    write_lookup("emoji-groups", [(str(e["group"]), f"{e['version']}\t{e['emoji']}") for e in items])
+
+
 def kaomoji():
     rows, everything = [], []
     for line in (SRC / "emoticon.tsv").read_text("utf-8").splitlines()[1:]:
@@ -260,6 +267,8 @@ if have("scowl"):
     english()
 if have("cldr-ann-ja.xml", "cldr-annd-ja.xml", "cldr-ja.xml", "cldr-en.xml"):
     cldr()
+if have("emojibase-ja.json"):
+    emoji_groups()
 if have("emoticon.tsv"):
     kaomoji()
 if have("laws-0.json"):
