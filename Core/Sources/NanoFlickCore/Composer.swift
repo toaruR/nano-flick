@@ -630,7 +630,9 @@ public final class Composer {
             return
         }
         guard let selected else {
-            if !isWaiting, readingCaret == nil, let first = candidates.first, first == shown { use(kana, as: first) }
+            // 読みを直してかなのまま確定した語も、使った語に数える
+            if readingCaret != nil { use(kana, as: kana) }
+            else if !isWaiting, let first = candidates.first, first == shown { use(kana, as: first) }
             return
         }
         if selected > 0, selected <= predictions.count {

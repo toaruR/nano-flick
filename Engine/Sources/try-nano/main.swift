@@ -119,7 +119,8 @@ func run() throws {
         predicting.settle()
         return predicting.candidates
     }
-    for reading in ["がくしゅうもじれつ", "きょうはかいぎがあります", "おつかれさまです", "とうきょうとっきょきょかきょく"] {
+    for reading in ["がくしゅうもじれつ", "きょうはかいぎがあります", "おつかれさまです", "とうきょうとっきょきょかきょく",
+                    "ちゃぷ", "だっこ", "ちゃぷがだっこする"] {
         _ = offered(reading)
         let start = DispatchTime.now()
         predicting.moveClause(by: 1)
@@ -129,7 +130,7 @@ func run() throws {
         predicting.commit()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     }
-    for typed in ["が", "がくし", "これはがくし", "か", "きょ", "きょう", "お", "おつか", "と", "とうき"] {
+    for typed in ["が", "がくし", "これはがくし", "か", "きょ", "きょう", "お", "おつか", "と", "とうき", "ち", "ちや", "た", "たつこ"] {
         print("     予測:", typed, "→", offered(typed).prefix(6).joined(separator: " / "))
     }
     predicting.commit()

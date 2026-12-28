@@ -29,6 +29,8 @@ public final class ConversionMemory {
     static let limit = 1000
     /// これより長い読みは覚えない。同じ文をまた打つことは少なく、打った文章をなるべく残さないため。
     static let maxReading = 24
+    /// かなのまま使った語を覚える、最短の長さ。
+    static let minKana = 3
     /// 選ばずに確定した語を覚える数。語と文は別々に数える。
     static let wordLimit = 500
     static let sentenceLimit = 300
@@ -73,7 +75,7 @@ public final class ConversionMemory {
         let phrases = Self.phrases(parts)
         // 別の候補を選んだときは、分けた表記が確定したものと違う。文節の数だけを使う
         if parts.count > 1, parts.map(\.text).joined() == text {
-            for part in parts where !Self.isHiragana(part.text) { add(part.reading, part.text, isSentence: false) }
+            for part in parts where !Self.isHiragana(part.text) || part.text.count >= Self.minKana { add(part.reading, part.text, isSentence: false) }
             for phrase in phrases { add(phrase.reading, phrase.text, isSentence: false) }
         }
         add(reading, text, isSentence: parts.isEmpty ? nil : phrases.count > 1)
@@ -130,7 +132,7 @@ public final class ConversionMemory {
         let entry = Entry(reading: reading, text: text, plain: text, isChosen: false, isSentence: isSentence)
         guard Kana.isAllKana(reading.filter { !Self.marks.contains($0) }), reading.count <= Self.maxReading,
               // 予測しても打つ手間が減らないもの
-              reading.count > (entry.countsAsSentence ? Self.sentenceTyped : 1), text != reading || reading.count > 3 else { return }
+              reading.count > (entry.countsAsSentence ? Self.sentenceTyped : 1), text != reading || reading.count >= Self.minKana else { return }
         entries.append(entry)
     }
 
@@ -165,18 +167,32 @@ public final class ConversionMemory {
             + found.filter(\.entry.countsAsSentence).prefix(Self.maxSentences))
     }
 
-    /// 語と文節は 1 文字目から、文は `sentenceTyped` 文字目から。
+    /// 語と文節は 1 文字目から、文は `sentenceTyped` 文字目から。打ったとおりに始まるものを先にする。
     private func matches(_ typed: String) -> [Entry] {
-        entries.reversed().filter {
-            typed.count >= ($0.countsAsSentence ? Self.sentenceTyped : 1) && Self.isStart(typed, of: $0.reading)
+        let typed = Array(typed)
+        var exact: [Entry] = [], loose: [Entry] = []
+        for entry in entries.reversed() where typed.count >= (entry.countsAsSentence ? Self.sentenceTyped : 1) {
+            switch Self.match(typed, Array(entry.reading)) {
+            case .exact: exact.append(entry)
+            case .loose: loose.append(entry)
+            case .none: break
+            }
         }
+        return exact + loose
     }
 
-    /// 最後の字は、「小゛゜」を押す前でも同じとみなす。濁点を付けるたびに予測が消えないようにする。
-    private static func isStart(_ typed: String, of reading: String) -> Bool {
-        guard typed.count < reading.count, reading.hasPrefix(typed.dropLast()), let last = typed.last else { return false }
-        let expected = reading[reading.index(reading.startIndex, offsetBy: typed.count - 1)]
-        return expected == last || Kana.base(of: expected)?.0 == last
+    private enum Match { case exact, loose, none }
+
+    /// 濁点、半濁点、小さい字は、付けずに打っても同じとみなす (「たつこ」→「だっこ」)。付けて打った字は、そのとおりに探す。
+    private static func match(_ typed: [Character], _ reading: [Character]) -> Match {
+        guard !typed.isEmpty, typed.count <= reading.count else { return .none }
+        var isLoose = false
+        for (key, wanted) in zip(typed, reading) where key != wanted {
+            guard Kana.base(of: wanted)?.0 == key else { return .none }
+            isLoose = true
+        }
+        // 読みを打ち終えたら、ふつうの変換に任せる
+        return isLoose ? .loose : typed.count < reading.count ? .exact : .none
     }
 
     public var isEmpty: Bool { entries.isEmpty }

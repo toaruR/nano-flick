@@ -224,6 +224,19 @@ final class ComposerTests {
         #expect(memory.text(for: "が") == nil && memory.entries.count == 1)
     }
 
+    @Test func kanaCommittedFromTheReadingIsOfferedLater() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.editReading()
+        composer.enter()
+        #expect(field.text == "にほん")
+        type("に", composer)
+        #expect(composer.candidates[1] == "にほん")
+        composer.commit()
+        type("にほん", composer)
+        #expect(field.marked == "日本") // 最初の候補は変えない
+    }
+
     @Test func sentencesAreOfferedFromTheThirdKana() {
         editor.split["わたしはに"] = [Clause(length: 3, text: "私"), Clause(length: 1, text: "は"), Clause(length: 1, text: "二")]
         let composer = makeComposer()

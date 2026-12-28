@@ -77,6 +77,35 @@ struct ConversionMemoryTests {
         #expect(predict("み").isEmpty && predict("あれを") == ["アレを観た"])
     }
 
+    @Test func marksAndSmallKanaCanBeLeftOut() {
+        let memory = ConversionMemory()
+        func use(_ reading: String, _ text: String) {
+            memory.use(reading, as: text, clauses: [Clause(length: reading.count, text: text)])
+        }
+        func predict(_ reading: String) -> [String] { memory.predictions(for: reading, converted: reading).map(\.text) }
+        use("だっこ", "だっこ")
+        #expect(predict("たつこ") == ["だっこ"] && predict("たつ") == ["だっこ"] && predict("だつ") == ["だっこ"])
+        #expect(predict("だっこ").isEmpty && predict("たづ").isEmpty) // 付けて打った字は、そのとおりに探す
+        use("ぱーてぃー", "パーティー")
+        #expect(predict("はーてい") == ["パーティー"])
+        use("たつまき", "竜巻")
+        use("だっしゅつ", "脱出")
+        #expect(predict("たつ") == ["竜巻", "脱出", "だっこ"]) // 打ったとおりのものが先
+    }
+
+    @Test func shortKanaWordsAreLearned() {
+        let memory = ConversionMemory()
+        func predict(_ reading: String) -> [String] { memory.predictions(for: reading, converted: reading).map(\.text) }
+        memory.use("ちゃぷ", as: "ちゃぷ", clauses: [Clause(length: 3, text: "ちゃぷ")])
+        #expect(predict("ち") == ["ちゃぷ"])
+        memory.use("みずがどぼん", as: "水がどぼん", clauses: [
+            Clause(length: 2, text: "水"), Clause(length: 1, text: "が"), Clause(length: 3, text: "どぼん"),
+        ])
+        #expect(predict("ど") == ["どぼん"])
+        memory.use("これ", as: "これ", clauses: [Clause(length: 2, text: "これ")])
+        #expect(predict("こ").isEmpty) // 2 文字のかなは覚えない
+    }
+
     @Test func recentWordsComeFirstAndChoicesAreKept() {
         let memory = ConversionMemory()
         func use(_ reading: String, _ text: String) {
