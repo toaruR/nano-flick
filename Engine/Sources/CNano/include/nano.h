@@ -39,6 +39,8 @@ char *nano_clauses_text(const NanoClauses *clauses, size_t index);
 void nano_string_free(char *text);
 int32_t nano_clauses_options(GgmlRuntime *runtime, NanoClauses *clauses, size_t index, uint32_t limit,
                              MitsumeGgmlCandidateList *out);
+int32_t nano_clauses_all(GgmlRuntime *runtime, NanoClauses *clauses, uint32_t limit, MitsumeGgmlCandidateList *out);
+bool nano_dictionary_add(GgmlRuntime *runtime, const char *path);
 bool nano_clauses_resize(GgmlRuntime *runtime, NanoClauses *clauses, size_t index, int32_t delta);
 
 /// このプロセスのメモリ (バイト)。iOS が拡張機能の上限と比べる値と同じ数え方。

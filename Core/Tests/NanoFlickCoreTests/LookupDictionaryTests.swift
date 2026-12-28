@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import Testing
+@testable import NanoFlickCore
+
+/// 小さな辞書を置いたフォルダー。
+func makeLookup() -> LookupDictionary {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Lookup-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let files = [
+        "translations": ["日本\tにほん\tJapan", "日本\tにっぽん\tNippon", "林檎\tりんご\tapple;apple tree"],
+        "countries": ["日本\tJapan;🇯🇵"],
+        "emoji": ["りんご\t🍎;🍏", "日本\t🗾"],
+        "meanings": ["日本\t東アジアの国", "日曜\t週の最初の日"],
+        "radicals": ["かける\t欠\t", "き\t木\t", "ごんべん\t言\t*", "ひへん\t日\t*", "ひへん\t火\t*", "ふるとり\t隹\t*"],
+        "kanji-parts": ["語\t言五口", "誰\t言隹", "焼\t火十儿", "明\t日月"],
+        "english": ["hell\t35", "hello\t20", "help\t10", "helpful\t20", "world\t10"],
+    ]
+    for (name, lines) in files {
+        // 漢字の表は、よく使う順のまま
+        let sorted = name == "kanji-parts" ? lines : lines.sorted { $0.split(separator: "\t")[0].utf8.lexicographicallyPrecedes($1.split(separator: "\t")[0].utf8) }
+        try! (sorted.joined(separator: "\n") + "\n").write(to: directory.appendingPathComponent(name + ".tsv"), atomically: true, encoding: .utf8)
+    }
+    return LookupDictionary(directory: directory)
+}
+
+@Suite struct LookupDictionaryTests {
+    @Test func findsEveryKeyAndNothingElse() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Table-\(UUID().uuidString).tsv")
+        let keys = (0..<500).map { "語\($0)" }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        try keys.map { "\($0)\t値\($0)\n\($0)\t二\n" }.joined().write(to: url, atomically: true, encoding: .utf8)
+        let table = try #require(SortedTable(url: url))
+        for key in keys { #expect(table.values(for: key) == ["値" + key, "二"]) }
+        for key in ["", "語", "語5000", "あ", "龠", "語1 "] { #expect(table.values(for: key).isEmpty) }
+        #expect(table.rows(withPrefix: "語49").count == 22)
+        #expect(SortedTable(url: url.appendingPathExtension("none")) == nil)
+    }
+
+    @Test func extrasFollowTheReading() {
+        let lookup = makeLookup()
+        #expect(lookup.extras(reading: "にほん", surfaces: ["日本"]) == ["Japan", "🇯🇵", "🗾"])
+        #expect(lookup.extras(reading: "りんご", surfaces: ["林檎", "りんご"]) == ["apple", "apple tree", "🍎", "🍏"])
+        #expect(lookup.extras(reading: "x", surfaces: ["y"]).isEmpty)
+        #expect(lookup.meaning(of: "日本") == "東アジアの国")
+        #expect(lookup.meaning(of: "日") == nil)
+    }
+
+    @Test func radicals() {
+        let lookup = makeLookup()
+        #expect(lookup.kanji(byRadicals: "ごんべんにふるとり") == ["誰"])
+        #expect(lookup.kanji(byRadicals: "ごんべん") == ["語", "誰"])
+        #expect(lookup.kanji(byRadicals: "ひへん") == ["焼", "明"]) // 日と火の両方
+        // ふだんの文は部首とみなさない
+        for text in ["きにかける", "き", "ごんべんに", "にごんべん", "", "に"] { #expect(lookup.kanji(byRadicals: text).isEmpty, "\(text)") }
+    }
+
+    @Test func completions() {
+        let lookup = makeLookup()
+        #expect(lookup.completions(of: "he") == ["help", "hello", "helpful", "hell"])
+        #expect(lookup.completions(of: "Hel") == ["Help", "Hello", "Helpful", "Hell"])
+        #expect(lookup.completions(of: "HEL").first == "HELP")
+        #expect(lookup.completions(of: "h").isEmpty)
+        #expect(lookup.completions(of: "help") == ["helpful"])
+    }
+
+    @Test func missingFilesAreFine() {
+        let lookup = LookupDictionary(directory: URL(fileURLWithPath: "/nowhere"))
+        #expect(lookup.extras(reading: "にほん", surfaces: ["日本"]).isEmpty)
+        #expect(lookup.kanji(byRadicals: "ごんべん").isEmpty && lookup.completions(of: "he").isEmpty)
+    }
+
+    @Test func pages() {
+        var pages = CandidatePages()
+        pages.update(total: 250, selected: nil, isNew: true)
+        #expect(pages.range == 0..<100 && !pages.hasPrevious && pages.hasNext)
+        pages.turn(by: 1)
+        pages.turn(by: 1)
+        #expect(pages.range == 200..<250 && pages.hasPrevious && !pages.hasNext)
+        pages.turn(by: 1)
+        #expect(pages.first == 200)
+        pages.update(total: 250, selected: 120, isNew: false) // 選んだ候補のページへ移る
+        #expect(pages.range == 100..<200)
+        pages.update(total: 3, selected: nil, isNew: true)
+        #expect(pages.range == 0..<3 && !pages.hasNext && !pages.hasPrevious)
+        pages.update(total: 0, selected: nil, isNew: true)
+        #expect(pages.range.isEmpty)
+    }
+}

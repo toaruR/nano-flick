@@ -41,6 +41,8 @@ public protocol ClauseEditing: AnyObject {
     /// 文節の終わりを `delta` 文字動かし、後ろを変換し直した全体を返す。動かせなければ nil。
     func resizeClause(_ index: Int, by delta: Int) -> [Clause]?
     func clauseOptions(_ index: Int) -> [String]
+    /// 読み全体を 1 つとみなした候補をすべて返す。
+    func allOptions(_ request: ConversionRequest, shown: String) -> [String]
     func closeClauses()
 }
 
@@ -83,10 +85,15 @@ public final class Composer {
     public var isComposing: Bool { !reading.isEmpty }
 
     /// 候補の帯に出すもの。文節を直している間は、その文節の候補。
-    public var choices: [String] { clause == nil ? candidates : clauseOptions }
+    public var choices: [String] { !isComposing ? completions : clause == nil ? candidates : clauseOptions }
     public var chosen: Int? {
         guard let clause else { return selected }
         return clauseOptions.firstIndex(of: clauses[clause].text)
+    }
+    /// 選んでいる候補の意味。
+    public var meaning: String? {
+        let text = clause.map { clauses[$0].text } ?? selected.map { candidates[$0] }
+        return text.flatMap { lookup?.meaning(of: $0) }
     }
     /// 直している文節より前と、その文節の表記。カーソルはこの終わりに置く。
     private var shownToCaret: String { clause.map { joined(...$0) } ?? shown }
@@ -94,6 +101,13 @@ public final class Composer {
     private unowned let target: TextTarget
     private let converter: Converter
     private let editor: ClauseEditing?
+    private let lookup: LookupDictionary?
+    /// 候補のうち、変換エンジンが返した数。
+    private var converted = 0
+    private var hasAll = false
+    /// 直接打っている英単語と、その続きの候補。
+    private var word = ""
+    private var completions: [String] = []
     private let now: () -> Double
     private var context = ""
     private var requestId = 0
@@ -105,11 +119,12 @@ public final class Composer {
     /// 今の未確定が、入力欄の文脈に一度は見えた。
     private var wasVisible = false
 
-    public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil,
+    public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil, lookup: LookupDictionary? = nil,
                 now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         self.target = target
         self.converter = converter
         self.editor = editor
+        self.lookup = lookup
         self.now = now
     }
 
@@ -126,6 +141,7 @@ public final class Composer {
             }
             context = currentContext()
         }
+        setWord("")
         reading.append(c)
         show(shown + String(c))
         requestConversion()
@@ -135,12 +151,14 @@ public final class Composer {
     public func insertDirectly(_ text: String) {
         dropIfLost()
         guard isComposing else {
+            extendWord(with: text)
             target.insert(text)
             edited(context: nil)
             return
         }
         // 確定と文字を別々に入れると、iOS では順番が入れ替わることがある
         finish(with: text)
+        extendWord(with: text)
     }
 
     public func modifyLast() {
@@ -160,6 +178,7 @@ public final class Composer {
     public func delete() {
         dropIfLost()
         guard isComposing else {
+            setWord(String(word.dropLast()))
             target.deleteBackward()
             edited(context: nil)
             return
@@ -235,10 +254,31 @@ public final class Composer {
             if clause + 1 < clauses.count { focus(clause + 1) } else { showClauses() }
             return
         }
-        guard isComposing, candidates.indices.contains(index) else { return }
+        guard isComposing else {
+            guard completions.indices.contains(index) else { return }
+            // 打った分はもう入っているので、続きだけを足す
+            target.insert(String(completions[index].dropFirst(word.count)))
+            setWord("")
+            edited(context: nil)
+            return
+        }
+        guard candidates.indices.contains(index) else { return }
         isWaiting = false
         shown = candidates[index]
         commit()
+    }
+
+    /// 候補の一覧を開いた。読み全体の候補をすべて加える。
+    public func loadAll() {
+        guard isComposing, clause == nil, !hasAll else { return }
+        settle()
+        hasAll = true
+        let request = ConversionRequest(id: requestId, context: context, reading: String(reading))
+        let more = (editor?.allOptions(request, shown: shown) ?? []).filter { !candidates.contains($0) }
+        candidates.insert(contentsOf: more, at: converted)
+        if let old = selected, old >= converted { selected = old + more.count }
+        converted += more.count
+        onUpdate?()
     }
 
     public func commit() {
@@ -279,6 +319,7 @@ public final class Composer {
     }
 
     private func moveCaret(by step: Int) {
+        setWord("")
         target.moveCaret(by: step)
         edited(context: nil)
     }
@@ -306,6 +347,9 @@ public final class Composer {
         clause = index
         clauseOptions = editor?.clauseOptions(index) ?? []
         if !clauseOptions.contains(clauses[index].text) { clauseOptions.insert(clauses[index].text, at: 0) }
+        let start = clauses[..<index].reduce(0) { $0 + $1.length }
+        let kana = String(reading[start..<start + clauses[index].length])
+        clauseOptions += extras(kana, clauseOptions).filter { !clauseOptions.contains($0) }
         showClauses()
     }
 
@@ -360,6 +404,7 @@ public final class Composer {
     /// WebKit は消えた未確定を覚え続け、以後の入力を無視するので、必ず unmark する。
     public func abandon() {
         committedContext = nil
+        setWord("")
         guard isComposing else { return }
         reset()
         target.unmark()
@@ -368,10 +413,34 @@ public final class Composer {
 
     /// 入力欄が変わった。前に確定した文を手がかりに使わない。
     public func forgetContext() {
+        setWord("")
         committedContext = nil
     }
 
     // MARK: - 内部
+
+    /// 英訳、国名、絵文字。
+    private func extras(_ kana: String, _ surfaces: [String]) -> [String] {
+        lookup?.extras(reading: kana, surfaces: surfaces.prefix(3) + [kana, Kana.katakana(kana)]) ?? []
+    }
+
+    private func setWord(_ text: String) {
+        guard text != word else { return }
+        word = text
+        completions = lookup?.completions(of: text) ?? []
+    }
+
+    private func extendWord(with text: String) {
+        func isLetter(_ c: Character) -> Bool { c.isASCII && c.isLetter }
+        guard text.count == 1, isLetter(text.first!) else {
+            setWord("")
+            return
+        }
+        // 語の途中から打ち始めたら、前にある分も合わせる
+        let start = word.isEmpty && now() - lastEdit > Self.settleTime
+            ? String(target.textBefore.suffix(24).reversed().prefix(while: isLetter).reversed()) : word
+        setWord(start + text)
+    }
 
     private func currentContext() -> String {
         let text = committedContext.flatMap { now() - lastEdit <= Self.settleTime ? $0 : nil } ?? target.textBefore
@@ -423,7 +492,15 @@ public final class Composer {
         isWaiting = false
         let kana = String(reading)
         var seen = Set<String>()
-        candidates = (results + [kana, Kana.katakana(kana)]).filter { !$0.isEmpty && seen.insert($0).inserted }
+        hasAll = false
+        let results = results.filter { !$0.isEmpty && seen.insert($0).inserted }
+        converted = results.count
+        let first = results + [kana, Kana.katakana(kana)].filter { seen.insert($0).inserted }
+        candidates = first + extras(kana, results).filter { seen.insert($0).inserted }
+        // 部首で探した漢字は、最初の変換のすぐ後ろに置く
+        let kanji = (lookup?.kanji(byRadicals: kana) ?? []).filter { seen.insert($0).inserted }
+        candidates.insert(contentsOf: kanji, at: 1)
+        if !results.isEmpty { converted += kanji.count }
         if showing, shown != candidates[0] { show(candidates[0]) } else { shown = candidates[0] }
         onUpdate?()
     }
@@ -443,6 +520,8 @@ public final class Composer {
         leaveClauses()
         reading = []
         candidates = []
+        converted = 0
+        hasAll = false
         selected = nil
         shown = ""
         isWaiting = false

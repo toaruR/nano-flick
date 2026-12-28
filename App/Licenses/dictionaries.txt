@@ -1,0 +1,30 @@
+NanoFlick の辞書は、次のデータから必要な部分を抜き出し、並べ替えて作ったものです。
+作った辞書と、作るための道具は https://github.com/toaruR/nano-flick の
+Dictionaries/ と tools/make-dictionaries.py にあります。
+どのデータの提供元も、NanoFlick を推奨、保証するものではありません。
+
+■ CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja)
+作った辞書も同じ CC BY-SA 4.0 で提供します。
+
+- JMdict (jmdict、translations)、KRADFILE、KANJIDIC2 (kanji-parts)
+  This application uses the JMdict/EDICT, KRADFILE and KANJIDIC dictionary files.
+  These files are the property of the Electronic Dictionary Research and
+  Development Group, and are used in conformance with the Group's licence.
+  https://www.edrdg.org/  https://www.edrdg.org/edrdg/licence.html
+  KRADFILE: Copyright 2001/2007 Michael Raine, James Breen and the Electronic
+  Dictionary Research & Development Group
+- ウィクショナリー日本語版 (meanings)
+  ウィクショナリーの執筆者による。https://ja.wiktionary.org/
+  kaikki.org (Wiktextract) の抽出データを使い、最初の意味を短くしたもの。
+- IDiME (it)
+  https://github.com/ssvp003/IDiME
+  もとは、情報処理学会 情報入試委員会の用語リスト。
+
+■ 公共データ利用規約 第1.0版 (https://www.digital.go.jp/resources/open_data/public_data_license_v1.0)
+- 法律名 (laws)
+  出典: e-Gov 法令検索 (デジタル庁) https://laws.e-gov.go.jp/
+  法律の題名と読みを抜き出し、加工して作成。
+
+■ その他
+- SCOWL (english): scowl.txt
+- Unicode CLDR 47 (emoji、countries): unicode.txt の Unicode License v3

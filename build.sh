@@ -32,6 +32,8 @@ git -C "$E" apply "$ROOT/Engine/lite.patch"  # メモリを減らす変更
 # 文節の編集の窓口を足す
 git -C "$E" clean -qf crates/mitsume-ggml/src
 cp Engine/clauses.rs "$E/crates/mitsume-ggml/src/"
+mkdir -p "$E/crates/mitsume-core/examples"
+cp Engine/pack.rs "$E/crates/mitsume-core/examples/nano-pack.rs"
 python3 - "$E" <<'PY'
 # 文節の窓口をつなぎ、macOS だけを想定した部分を iOS でも動くようにする
 import pathlib, sys
@@ -68,6 +70,19 @@ rustup target add "$TARGET"
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
 (cd "$E" && cargo rustc --release --locked -p mitsume-ggml --lib --crate-type staticlib --target "$TARGET")
 mkdir -p build/lib
+
+# --- 辞書。語は .mdict に、引くだけの表はそのまま並べて、どちらもファイルのまま読む
+rm -rf build/words build/Dictionaries
+mkdir -p build/words build/Dictionaries
+pairs=()
+for f in Dictionaries/words/*.tsv.gz; do
+  name="$(basename "$f" .tsv.gz)"
+  gunzip -c "$f" > "build/words/$name.tsv"
+  pairs+=("$ROOT/build/words/$name.tsv" "$ROOT/build/Dictionaries/$name.mdict")
+done
+(cd "$E" && env -u IPHONEOS_DEPLOYMENT_TARGET cargo run --release --locked -p mitsume-core --example nano-pack -- "${pairs[@]}")
+for f in Dictionaries/lookup/*.tsv.gz; do gunzip -c "$f" > "build/Dictionaries/$(basename "$f" .gz)"; done
+cp Dictionaries/radicals.tsv build/Dictionaries/
 cp "$E/target/$TARGET/release/libmitsume_ggml.a" build/lib/
 
 # --- アプリ
@@ -77,6 +92,8 @@ xcodebuild -project NanoFlick.xcodeproj -scheme NanoFlick -configuration Release
 APP=build/dd/Build/Products/Release-iphoneos/NanoFlick.app
 test -s "$APP/PlugIns/Keyboard.appex/model/lexicon.dict"
 test -s "$APP/Licenses/mozc.txt"
+test -s "$APP/PlugIns/Keyboard.appex/Dictionaries/jmdict.mdict"
+test -s "$APP/PlugIns/Keyboard.appex/Dictionaries/translations.tsv"
 codesign --force --sign - "$APP/PlugIns/Keyboard.appex"
 codesign --force --sign - "$APP"
 rm -rf build/ipa build/NanoFlick-unsigned.ipa

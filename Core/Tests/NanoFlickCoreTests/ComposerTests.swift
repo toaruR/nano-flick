@@ -46,12 +46,14 @@ final class FakeEditor: ClauseEditing {
         return clauses()
     }
     func clauseOptions(_ index: Int) -> [String] { [clauses()[index].text, "別", "他"] }
+    func allOptions(_ request: ConversionRequest, shown: String) -> [String] { ["日本", "弐本", "🗾"] }
     func closeClauses() { isOpen = false }
 }
 
 @MainActor
 final class ComposerTests {
     private let editor = FakeEditor()
+    private var lookup: LookupDictionary?
     private var field = FakeField()
     private var requests: [ConversionRequest] = []
     private var clock = 0.0
@@ -65,7 +67,7 @@ final class ComposerTests {
         Composer(target: field,
                  converter: .init(start: { [unowned self] in requests.append($0) },
                                   wait: { [unowned self] in isReady ? convert($0.reading) : nil }),
-                 editor: isReady ? editor : nil,
+                 editor: isReady ? editor : nil, lookup: lookup,
                  now: { [unowned self] in clock })
     }
 
@@ -350,6 +352,56 @@ final class ComposerTests {
             composer.enter()
             composer.commit()
         }
+    }
+
+    @Test func dictionariesAddCandidatesAfterTheConversion() {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        type("にほん", composer)
+        #expect(Array(composer.candidates.suffix(4)) == ["ニホン", "Japan", "🇯🇵", "🗾"])
+        #expect(composer.meaning == nil) // 選ぶまでは出さない
+        composer.choose(composer.candidates.firstIndex(of: "Japan")!)
+        #expect(field.text == "Japan")
+        type("ごんべんにふるとり", composer)
+        #expect(composer.candidates[1] == "誰")
+    }
+
+    @Test func loadingAllKeepsTheSelection() {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        type("にほん", composer)
+        let before = composer.candidates
+        while composer.selected != before.firstIndex(of: "ニホン") { composer.space() }
+        composer.loadAll()
+        #expect(composer.candidates.count > before.count)
+        #expect(Set(composer.candidates).count == composer.candidates.count)
+        #expect(composer.candidates[composer.selected!] == "ニホン")
+        let count = composer.candidates.count
+        composer.loadAll()
+        #expect(composer.candidates.count == count)
+        composer.enter()
+        #expect(field.text == "ニホン")
+    }
+
+    @Test func englishWordsAreCompletedInPlace() {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        composer.insertDirectly("H")
+        #expect(composer.choices.isEmpty)
+        composer.insertDirectly("e")
+        #expect(composer.choices.first == "Help")
+        composer.insertDirectly("x")
+        #expect(composer.choices.isEmpty)
+        composer.delete()
+        #expect(composer.choices == ["Help", "Hello", "Helpful", "Hell"])
+        composer.choose(1)
+        #expect(field.text == "Hello" && composer.choices.isEmpty)
+        composer.insertDirectly(" ")
+        composer.insertDirectly("w")
+        composer.insertDirectly("o")
+        #expect(composer.choices == ["world"])
+        composer.moveCursor(by: -1)
+        #expect(composer.choices.isEmpty)
     }
 
     @Test func clearedFieldForgetsTheComposition() {

@@ -23,8 +23,8 @@ public final class NanoEngine: @unchecked Sendable {
     /// 直前の変換にかかった時間。
     public var milliseconds: Double { lock.withLock { lastMilliseconds } }
 
-    /// モデルを開く。2 回目からは何もせず、すぐに知らせる。
-    public func open(model: String, completion: @escaping @Sendable (Bool) -> Void) {
+    /// モデルと、加える語の辞書 (.mdict のフォルダー) を開く。2 回目からは何もせず、すぐに知らせる。
+    public func open(model: String, dictionaries: String? = nil, completion: @escaping @Sendable (Bool) -> Void) {
         queue.async { [self] in
             if runtime == nil {
                 // 読むだけの重みを書き出す場所
@@ -32,6 +32,12 @@ public final class NanoEngine: @unchecked Sendable {
                 runtime = model.withCString {
                     var config = MitsumeGgmlConfig(model_dir: $0, device_mode: 1, lm_quant: 2, n_threads: 0)
                     return mitsume_ggml_open(&config)
+                }
+                if let runtime, let dictionaries {
+                    for name in ((try? FileManager.default.contentsOfDirectory(atPath: dictionaries)) ?? []).sorted()
+                    where name.hasSuffix(".mdict") {
+                        _ = nano_dictionary_add(runtime, dictionaries + "/" + name) // 読めない辞書は無くても変換できる
+                    }
                 }
             }
             completion(runtime != nil)
@@ -83,7 +89,7 @@ public final class NanoEngine: @unchecked Sendable {
 }
 
 extension NanoEngine: ClauseEditing {
-    static let clauseOptionLimit: UInt32 = 40
+    static let clauseOptionLimit: UInt32 = 300
 
     public func openClauses(_ request: ConversionRequest, shown: String) -> [Clause]? {
         queue.sync {
@@ -106,6 +112,17 @@ extension NanoEngine: ClauseEditing {
             var list = MitsumeGgmlCandidateList()
             guard let runtime, let clauses,
                   nano_clauses_options(runtime, clauses, index, Self.clauseOptionLimit, &list) == 0 else { return [] }
+            defer { mitsume_ggml_candidate_list_free(&list) }
+            return Self.texts(list)
+        }
+    }
+
+    public func allOptions(_ request: ConversionRequest, shown: String) -> [String] {
+        queue.sync {
+            guard let runtime, let opened = nano_clauses_open(runtime, request.context, request.reading, shown) else { return [] }
+            defer { nano_clauses_free(opened) }
+            var list = MitsumeGgmlCandidateList()
+            guard nano_clauses_all(runtime, opened, Self.clauseOptionLimit, &list) == 0 else { return [] }
             defer { mitsume_ggml_candidate_list_free(&list) }
             return Self.texts(list)
         }

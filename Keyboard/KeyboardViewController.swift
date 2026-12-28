@@ -7,11 +7,16 @@ import UIKit
 final class KeyboardViewController: UIInputViewController, TextTarget {
     /// 画面を開き直してもモデルを読み直さないように、プロセスで 1 つだけ持つ。
     private static let engine = NanoEngine()
+    private static let dictionaries = Bundle(for: KeyboardViewController.self).bundleURL.appendingPathComponent("Dictionaries")
+    private static let lookup = LookupDictionary(directory: dictionaries)
     private static let barHeight = CGFloat(KeyboardSize.bar)
 
     private let board = BoardView()
     private let bar = CandidateBar()
     private let adjustBar = AdjustBar()
+    private let panel = CandidatePanel()
+    private var candidates = CandidateState()
+    private var isExpanded = false
     private let background = BackgroundView()
     private var layout = LayoutId.kana
     private var letterCase = LetterCase()
@@ -34,24 +39,44 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             }
         },
         wait: { Self.engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
-    ), editor: Self.engine)
+    ), editor: Self.engine, lookup: Self.lookup)
 
     // MARK: - 画面
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        for part in [background, bar, adjustBar, board] { view.addSubview(part) }
+        for part in [background, bar, adjustBar, board, panel] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0) }
         board.onSlide = { [weak self] steps in
             self?.composer.moveClause(by: steps)
             self?.refresh()
         }
         connectAdjusting()
-        bar.onChoose = { [weak self] in self?.composer.choose($0) }
+        for list in [bar.list, panel.list] {
+            list.onChoose = { [weak self] index in
+                self?.isExpanded = false
+                self?.composer.choose(index)
+                self?.refresh()
+            }
+            list.onTurn = { [weak self] pages in
+                self?.candidates.pages.turn(by: pages)
+                self?.showCandidates()
+            }
+        }
+        bar.onExpand = { [weak self] in
+            guard let self else { return }
+            self.isExpanded.toggle()
+            if self.isExpanded { self.composer.loadAll() }
+            self.refresh()
+        }
+        panel.onClose = { [weak self] in
+            self?.isExpanded = false
+            self?.refresh()
+        }
         composer.onUpdate = { [weak self] in self?.refresh() }
 
         let model = Bundle(for: Self.self).bundleURL.appendingPathComponent("model").path
-        Self.engine.open(model: model) { ok in
+        Self.engine.open(model: model, dictionaries: Self.dictionaries.path) { ok in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.engineState = ok ? "" : "変換を開始できません。かなだけ入力できます"
@@ -83,6 +108,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         watch?.invalidate()
         watch = nil
         composer.abandon()
+        isExpanded = false
         stopAdjusting()
         background.clear()
     }
@@ -95,6 +121,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         let area = view.bounds.inset(by: UIEdgeInsets(top: 0, left: view.safeAreaInsets.left, bottom: 0, right: view.safeAreaInsets.right))
         bar.frame = CGRect(x: area.minX, y: 0, width: area.width, height: Self.barHeight)
         adjustBar.frame = bar.frame
+        panel.frame = CGRect(x: area.minX, y: Self.barHeight, width: area.width, height: max(0, area.height - Self.barHeight - 3))
         board.frame = CGRect(x: area.minX + 3, y: Self.barHeight, width: area.width - 6, height: max(0, area.height - Self.barHeight - 3))
     }
 
@@ -128,6 +155,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             UIColor(BoardImageTone.key(.character, dark: $0.userInterfaceStyle == .dark, opacity: BoardImageStyle.defaultOpacity))
         } : .clear
         bar.backgroundColor = color
+        bar.tintColor = hasImage ? .label : nil
         adjustBar.backgroundColor = color
     }
 
@@ -165,7 +193,24 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         let status = engineState.isEmpty
             ? "メモリ \(mb(memory.now))MB（最大 \(mb(memory.peak))、残り \(mb(memory.left))）  変換 \(String(format: "%.0f", Self.engine.milliseconds))ms"
             : engineState
-        bar.show(composer.choices, selected: composer.chosen, status: status, canAdjust: !composer.isComposing)
+        let titles = composer.choices
+        if titles.isEmpty { isExpanded = false }
+        // 選択も候補も同じなら、めくったページのままにする
+        let isNew = titles != candidates.titles
+        candidates.pages.update(total: titles.count, selected: isNew || composer.chosen != candidates.selected ? composer.chosen : nil,
+                                isNew: isNew)
+        candidates.titles = titles
+        candidates.selected = composer.chosen
+        showCandidates(status: status)
+    }
+
+    private func showCandidates(status: String = "") {
+        bar.show(candidates, meaning: composer.meaning, status: status, canAdjust: !composer.isComposing, isExpanded: isExpanded)
+        panel.isHidden = !isExpanded
+        board.isHidden = isExpanded
+        // 一覧の文字が画像に埋もれないようにする
+        background.isHidden = isExpanded || background.keyOpacity == nil
+        if isExpanded { panel.show(candidates, meaning: composer.meaning) }
     }
 
     // MARK: - 入力

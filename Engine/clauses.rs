@@ -114,3 +114,31 @@ pub extern "C" fn nano_clauses_resize(rt: *mut GgmlRuntime, clauses: *mut Conver
     let (rt, clauses) = unsafe { (&mut *rt, &mut *clauses) };
     rt.engine.resize(clauses, index, delta as isize).unwrap_or(false)
 }
+
+/// `.mdict` の辞書を加える。中身はメモリに写さず、ファイルのまま読む。
+#[no_mangle]
+pub extern "C" fn nano_dictionary_add(rt: *mut GgmlRuntime, path: *const libc::c_char) -> bool {
+    if rt.is_null() || path.is_null() {
+        return false;
+    }
+    let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else { return false };
+    unsafe { &mut *rt }.add_extra_dict(path, std::path::Path::new(path)).is_ok()
+}
+
+/// 読み全体を 1 つとみなした候補をすべて返す (絵文字、記号、単漢字を含む)。成功なら 0。
+#[no_mangle]
+pub extern "C" fn nano_clauses_all(rt: *mut GgmlRuntime, clauses: *mut Conversion, limit: u32, out: *mut MitsumeGgmlCandidateList) -> i32 {
+    if rt.is_null() || clauses.is_null() || out.is_null() {
+        return -1;
+    }
+    let (rt, clauses) = unsafe { (&mut *rt, &mut *clauses) };
+    let Some(last) = clauses.segments().len().checked_sub(1) else { return -2 };
+    match rt.engine.span_candidates(clauses, 0, last, limit as usize) {
+        Ok(mut candidates) => {
+            candidates.retain(|c| !c.partial);
+            fill_candidate_list(candidates, out);
+            0
+        }
+        Err(_) => -3,
+    }
+}

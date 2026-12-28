@@ -6,6 +6,13 @@ iPhone 用の 12 キーフリックキーボード。変換には、小さな AI
 
 - フリックでのかな、英字、数字と記号の入力、「小゛゜」での濁点など
 - 打っている間の自動変換、候補選び（「変換」キーか候補のタップ）、確定
+- 候補の一覧（候補の帯の右端の「⌄」）。すべての候補を、盤面の場所に 100 件ずつ並べる
+- 辞書（[`Dictionaries/`](Dictionaries/README.md)）
+  - 変換に、カタカナ語、IT 用語、法律名などを加える
+  - 候補の最後に、英訳、国名、国旗、絵文字を添える
+  - 選んでいる候補の意味を、候補の下に出す
+  - 「ごんべんにふるとり」のような部首の呼び名から、漢字を探す
+  - 英字の配列で打っている英単語の続きを出す
 - 文節の直し
   - 未確定の間の「←」「→」で、文節の区切りを動かす（最初の「←」は全体を末尾から縮め、最初の「→」は先頭の文節を伸ばす）
   - 「変換」を押したまま左右に動かすと、直す文節を選ぶ。候補のタップか「変換」で、その文節だけを替える
@@ -15,15 +22,16 @@ iPhone 用の 12 キーフリックキーボード。変換には、小さな AI
 - 背景画像とキーの濃さ（アプリで選ぶ）。画像はクリップボードを通してキーボードに渡す
 - 候補がないときの、メモリと変換時間の表示（試作の確認用）
 
-ユーザー辞書、学習、絵文字の一覧は、まだない。
+ユーザー辞書、学習、絵文字の一覧、医療用語の辞書は、まだない。
 
 ## 構成
 
 | 場所 | 中身 |
 |---|---|
 | `Core/` | 配列、かなの処理、未確定・候補・文節の管理、盤面の形、背景画像の保存。UIKit に依存しない |
-| `Engine/` | 変換エンジンの窓口、エンジンに足す文節の窓口（`clauses.rs`）、エンジンのメモリを減らす変更（`lite.patch`） |
+| `Engine/` | 変換エンジンの窓口、エンジンに足す文節と辞書の窓口（`clauses.rs`）、辞書の変換（`pack.rs`）、エンジンのメモリを減らす変更（`lite.patch`） |
 | `Keyboard/` | キーボード本体と調整画面 |
+| `Dictionaries/` | 配布元のデータから `tools/make-dictionaries.py` で作った辞書 |
 | `App/` | 案内のアプリ、背景画像の設定、ライセンスの表示 |
 
 ## 確かめ方
@@ -37,9 +45,9 @@ Mac で `bash build.sh` を実行すると、署名のない `build/NanoFlick-un
 
 ## ライセンス
 
-このリポジトリのコードは [MIT](LICENSE)。`Engine/lite.patch` は mitsume-engine を変更したもので、Apache-2.0。
+このリポジトリのコードは [MIT](LICENSE)。**`Dictionaries/` は MIT ではなく**、ファイルごとに CC BY-SA 4.0 などに従う（[一覧](Dictionaries/README.md)）。`Engine/lite.patch` は mitsume-engine を変更したもので、Apache-2.0。
 モデル、辞書、使っているライブラリの条件は `App/Licenses/` にあり、アプリの中でも読める。
 
 - 変換エンジン・モデル: mitsume-engine、mitsume-v1-nano（Apache-2.0、`apache-2.0.txt`）
 - 計算ライブラリ: ggml（MIT）
-- 辞書のデータ: Mozc（BSD ほか）、SudachiDict（Apache-2.0。UniDic と NEologd を含む）、Unicode CLDR（Unicode License）
+- モデルに付いている辞書: Mozc（BSD ほか）、SudachiDict（Apache-2.0。UniDic と NEologd を含む）、Unicode CLDR（Unicode License）

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // 盤面のキーを順に押したのと同じ操作を、本物のモデルで動かす。
 // 使い方: try-nano <モデルのフォルダー> [cases.tsv (読み<TAB>正解)]
+// 環境変数 NANO_DICTIONARIES に build/Dictionaries と同じ形のフォルダーを渡すと、辞書も使う。
 
 import Foundation
 import NanoEngine
@@ -26,7 +27,8 @@ func check(_ ok: Bool, _ message: String) {
 func run() throws {
     let engine = NanoEngine()
     let opened = DispatchSemaphore(value: 0)
-    engine.open(model: CommandLine.arguments[1]) { ok in
+    let dictionaries = ProcessInfo.processInfo.environment["NANO_DICTIONARIES"]
+    engine.open(model: CommandLine.arguments[1], dictionaries: dictionaries) { ok in
         check(ok, "モデルを開いた")
         opened.signal()
     }
@@ -36,7 +38,7 @@ func run() throws {
     let composer = Composer(target: field, converter: .init(
         start: { _ in },
         wait: { engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
-    ), editor: engine)
+    ), editor: engine, lookup: dictionaries.map { LookupDictionary(directory: URL(fileURLWithPath: $0)) })
 
     /// 打つたびに変換する。濁点などは「小゛゜」キーで打つ。
     func type(_ reading: String) {
@@ -79,6 +81,29 @@ func run() throws {
     composer.choose(1)
     composer.enter()
     check(!composer.isComposing, "選んで確定: " + field.text)
+
+    // 辞書
+    if dictionaries != nil {
+        for (reading, wanted) in [("りんご", "apple"), ("にほん", "🇯🇵"), ("えがお", "😻"), ("にこにこ", "😊"), ("ごんべんにふるとり", "誰"),
+                                  ("さんずいにあお", "清"), ("りなっくす", "Linux"), ("とろえき", "土呂駅"), ("かお", "顔")] {
+            type(reading)
+            let start = DispatchTime.now()
+            composer.loadAll()
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
+            check(composer.candidates.contains(wanted), "\(reading) → \(wanted) (全 \(composer.candidates.count) 件 \(Int(ms))ms): "
+                + composer.candidates.prefix(6).joined(separator: " / "))
+            composer.commit()
+        }
+        type("はし")
+        composer.space()
+        print("     意味:", composer.candidates[composer.selected!], composer.meaning ?? "なし")
+        composer.commit()
+        type("きょうはいいてんきですね")
+        let start = DispatchTime.now()
+        composer.loadAll()
+        print("     長い文の全候補:", composer.candidates.count, "件", (DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000, "ms")
+        composer.commit()
+    }
 
     // 落ちないこと
     for reading in ["ー", "ん", "っっっっっっ", "「」、。？！…〜", "ゔぁゔぃ", String(repeating: "あ", count: 80),
