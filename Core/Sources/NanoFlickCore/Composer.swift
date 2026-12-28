@@ -6,11 +6,12 @@ import Foundation
 @MainActor
 public protocol TextTarget: AnyObject {
     var textBefore: String { get }
-    /// 未確定の文字を置き換える。
-    func setMarked(_ text: String)
+    /// 未確定の文字を置き換え、カーソルをその中の `caret` (UTF-16) に置く。
+    func setMarked(_ text: String, caret: Int)
     /// 未確定があれば置き換えて確定し、なければそのまま入れる。
     func insert(_ text: String)
     func deleteBackward()
+    func moveCaret(by offset: Int)
     /// 未確定の文字を、今のまま入力欄に残して終わらせる。
     func unmark()
 }
@@ -20,6 +21,27 @@ public struct ConversionRequest: Sendable, Equatable {
     /// 未確定より前の文。変換の手がかりにする。
     public let context: String
     public let reading: String
+}
+
+/// 文節。`length` は読みの文字数。
+public struct Clause: Sendable, Equatable {
+    public let length: Int
+    public var text: String
+
+    public init(length: Int, text: String) {
+        self.length = length
+        self.text = text
+    }
+}
+
+/// 文節に分けて直す機能。同時に 1 つの未確定だけを扱う。
+public protocol ClauseEditing: AnyObject {
+    /// `shown` と同じ変換結果を文節に分ける。できなければ nil。
+    func openClauses(_ request: ConversionRequest, shown: String) -> [Clause]?
+    /// 文節の終わりを `delta` 文字動かし、後ろを変換し直した全体を返す。動かせなければ nil。
+    func resizeClause(_ index: Int, by delta: Int) -> [Clause]?
+    func clauseOptions(_ index: Int) -> [String]
+    func closeClauses()
 }
 
 /// 打ったかなを溜めて変換し、未確定の文字と候補を管理する。UIKit に依存しない。
@@ -52,11 +74,26 @@ public final class Composer {
     public private(set) var selected: Int?
     /// 入力欄に見せている未確定の文字。
     public private(set) var shown = ""
+    /// 文節を直している間だけ入っている。
+    public private(set) var clauses: [Clause] = []
+    /// 直している文節。
+    public private(set) var clause: Int?
+    private var clauseOptions: [String] = []
     public var onUpdate: (() -> Void)?
     public var isComposing: Bool { !reading.isEmpty }
 
+    /// 候補の帯に出すもの。文節を直している間は、その文節の候補。
+    public var choices: [String] { clause == nil ? candidates : clauseOptions }
+    public var chosen: Int? {
+        guard let clause else { return selected }
+        return clauseOptions.firstIndex(of: clauses[clause].text)
+    }
+    /// 直している文節より前と、その文節の表記。カーソルはこの終わりに置く。
+    private var shownToCaret: String { clause.map { joined(...$0) } ?? shown }
+
     private unowned let target: TextTarget
     private let converter: Converter
+    private let editor: ClauseEditing?
     private let now: () -> Double
     private var context = ""
     private var requestId = 0
@@ -68,10 +105,11 @@ public final class Composer {
     /// 今の未確定が、入力欄の文脈に一度は見えた。
     private var wasVisible = false
 
-    public init(target: TextTarget, converter: Converter,
+    public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil,
                 now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         self.target = target
         self.converter = converter
+        self.editor = editor
         self.now = now
     }
 
@@ -79,7 +117,7 @@ public final class Composer {
 
     public func type(_ c: Character) {
         dropIfLost()
-        if selected != nil || reading.count >= Self.maxReading { commit() }
+        if selected != nil || clause != nil || reading.count >= Self.maxReading { commit() }
         if !isComposing {
             // 記号だけを変換しても意味がないので、文の途中でなければそのまま入れる
             guard Kana.isKana(c) else {
@@ -114,7 +152,7 @@ public final class Composer {
             edited(context: nil)
             return
         }
-        guard selected == nil, let next = Kana.next(after: reading.last!) else { return }
+        guard selected == nil, clause == nil, let next = Kana.next(after: reading.last!) else { return }
         reading[reading.count - 1] = next
         replaceReading()
     }
@@ -126,9 +164,10 @@ public final class Composer {
             edited(context: nil)
             return
         }
-        if selected != nil {
-            // 候補選びをやめて、最初の変換に戻す
+        if selected != nil || clause != nil {
+            // 候補選びや文節の直しをやめて、最初の変換に戻す
             selected = nil
+            leaveClauses()
             show(candidates[0])
             onUpdate?()
             return
@@ -137,7 +176,7 @@ public final class Composer {
         guard isComposing else {
             let before = context
             reset()
-            target.setMarked("")
+            target.setMarked("", caret: 0)
             edited(context: before)
             onUpdate?()
             return
@@ -152,18 +191,47 @@ public final class Composer {
             return
         }
         settle()
+        if let clause {
+            guard let chosen, clauseOptions.count > 1 else { return }
+            clauses[clause].text = clauseOptions[(chosen + 1) % clauseOptions.count]
+            showClauses()
+            return
+        }
         guard candidates.count > 1 else { return }
         select(((selected ?? 0) + 1) % candidates.count)
     }
 
+    /// 文節を直していれば、その文節までを確定し、残りは未確定のまま続ける。
     public func enter() {
         dropIfLost()
-        if isComposing { commit() } else { insertDirectly("\n") }
+        guard isComposing else {
+            insertDirectly("\n")
+            return
+        }
+        guard let clause, clause + 1 < clauses.count else {
+            commit()
+            return
+        }
+        let head = joined(...clause), rest = clauses[(clause + 1)...].map(\.text).joined()
+        let left = Array(reading.dropFirst(clauses[...clause].reduce(0) { $0 + $1.length }))
+        let before = context + head
+        reset()
+        target.insert(head)
+        context = Self.usable(before)
+        reading = left
+        show(rest)
+        requestConversion()
     }
 
-    /// 候補を押した。選んで確定する。
+    /// 候補を押した。選んで確定する。文節を直している間は、その文節だけを替えて次の文節へ進む。
     public func choose(_ index: Int) {
         dropIfLost()
+        if let clause {
+            guard clauseOptions.indices.contains(index) else { return }
+            clauses[clause].text = clauseOptions[index]
+            if clause + 1 < clauses.count { focus(clause + 1) } else { showClauses() }
+            return
+        }
         guard isComposing, candidates.indices.contains(index) else { return }
         isWaiting = false
         select(index)
@@ -173,6 +241,81 @@ public final class Composer {
     public func commit() {
         guard isComposing else { return }
         finish(with: "")
+    }
+
+    // MARK: - 文節とカーソル
+
+    /// ← → キー。未確定があれば、直している文節の終わりを動かす。なければカーソルを動かす。
+    /// 文節に分ける前の ← は、全体を 1 つの文節とみなして末尾から縮める。
+    public func moveCursor(by step: Int) {
+        dropIfLost()
+        guard isComposing else {
+            moveCaret(by: step)
+            return
+        }
+        if let clause {
+            resize(clause, by: step)
+        } else if openClauses() {
+            resize(0, by: step < 0 ? reading.count - 1 - clauses[0].length : step)
+            focus(0)
+        }
+    }
+
+    /// 「変換」を押したまま左右に動かした。未確定があれば直す文節を選ぶ。なければカーソルを動かす。
+    public func moveClause(by step: Int) {
+        dropIfLost()
+        guard isComposing else {
+            moveCaret(by: step)
+            return
+        }
+        if let clause {
+            focus(min(clauses.count - 1, max(0, clause + step)))
+        } else if openClauses() {
+            focus(step < 0 ? clauses.count - 1 : 0)
+        }
+    }
+
+    private func moveCaret(by step: Int) {
+        target.moveCaret(by: step)
+        edited(context: nil)
+    }
+
+    private func openClauses() -> Bool {
+        settle()
+        let request = ConversionRequest(id: requestId, context: context, reading: String(reading))
+        guard let opened = editor?.openClauses(request, shown: shown), !opened.isEmpty else { return false }
+        clauses = opened
+        selected = nil
+        return true
+    }
+
+    private func resize(_ index: Int, by delta: Int) {
+        guard delta != 0, let next = editor?.resizeClause(index, by: delta), next.count > index else { return }
+        // 前の文節で選んだ表記は残す
+        clauses = Array(clauses[..<index] + next[index...])
+        focus(index)
+    }
+
+    private func focus(_ index: Int) {
+        clause = index
+        clauseOptions = editor?.clauseOptions(index) ?? []
+        if !clauseOptions.contains(clauses[index].text) { clauseOptions.insert(clauses[index].text, at: 0) }
+        showClauses()
+    }
+
+    private func showClauses() {
+        show(clauses.map(\.text).joined())
+        onUpdate?()
+    }
+
+    private func joined(_ range: PartialRangeThrough<Int>) -> String { clauses[range].map(\.text).joined() }
+
+    private func leaveClauses() {
+        guard !clauses.isEmpty else { return }
+        clauses = []
+        clause = nil
+        clauseOptions = []
+        editor?.closeClauses()
     }
 
     // MARK: - 変換の結果
@@ -185,7 +328,7 @@ public final class Composer {
 
     /// 変換の準備ができた。それまでに打った分を変換し直す。
     public func converterReady() {
-        if isComposing, selected == nil { requestConversion() }
+        if isComposing, selected == nil, clause == nil { requestConversion() }
     }
 
     // MARK: - 入力欄の変化
@@ -196,7 +339,8 @@ public final class Composer {
         guard isComposing, now() - lastEdit > Self.settleTime else { return false }
         let before = target.textBefore
         // 文脈は文の途中で切れることがあるので、短いほうが長いほうの末尾にあれば見えているとみなす
-        if !before.isEmpty, before.hasSuffix(shown) || shown.hasSuffix(before) {
+        let visible = shownToCaret
+        if !before.isEmpty, before.hasSuffix(visible) || visible.hasSuffix(before) {
             wasVisible = true
             return false
         }
@@ -225,8 +369,12 @@ public final class Composer {
 
     private func currentContext() -> String {
         let text = committedContext.flatMap { now() - lastEdit <= Self.settleTime ? $0 : nil } ?? target.textBefore
+        return Self.usable(text)
+    }
+
+    private static func usable(_ text: String) -> String {
         // 前の行は別の話題のことが多い
-        return String((text.split(separator: "\n", omittingEmptySubsequences: false).last ?? "").suffix(Self.contextLength))
+        String((text.split(separator: "\n", omittingEmptySubsequences: false).last ?? "").suffix(contextLength))
     }
 
     private func edited(context: String?) {
@@ -236,7 +384,7 @@ public final class Composer {
 
     private func show(_ text: String) {
         shown = text
-        target.setMarked(text)
+        target.setMarked(text, caret: shownToCaret.utf16.count)
         lastEdit = now()
     }
 
@@ -284,6 +432,7 @@ public final class Composer {
     }
 
     private func reset() {
+        leaveClauses()
         reading = []
         candidates = []
         selected = nil

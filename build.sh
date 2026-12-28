@@ -29,14 +29,19 @@ if [[ ! -d "$E/.git" ]]; then
 fi
 git -C "$E" checkout -q -- .
 git -C "$E" apply "$ROOT/Engine/lite.patch"  # メモリを減らす変更
+# 文節の編集の窓口を足す
+git -C "$E" clean -qf crates/mitsume-ggml/src
+cp Engine/clauses.rs "$E/crates/mitsume-ggml/src/"
 python3 - "$E" <<'PY'
-# macOS だけを想定した部分を、iOS でも動くようにする
+# 文節の窓口をつなぎ、macOS だけを想定した部分を iOS でも動くようにする
 import pathlib, sys
 root = pathlib.Path(sys.argv[1])
 def sub(path, old, new):
     p = root / path; t = p.read_text()
     assert old in t, (path, old)
     p.write_text(t.replace(old, new))
+sub('crates/mitsume-ggml/src/lib.rs', 'pub mod ffi;', 'pub mod clauses;\npub mod ffi;')
+sub('crates/mitsume-ggml/src/ffi.rs', '\nfn fill_candidate_list', '\npub(crate) fn fill_candidate_list')
 cm = 'crates/mitsume-ggml/cpp/CMakeLists.txt'
 sub(cm, 'set(GGML_NATIVE ON CACHE BOOL "" FORCE)',
     'set(GGML_NATIVE OFF CACHE BOOL "" FORCE)\nset(GGML_CPU_ARM_ARCH "armv8.4-a+dotprod+fp16" CACHE STRING "" FORCE)')

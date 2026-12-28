@@ -10,7 +10,8 @@ import NanoFlickCore
 final class Field: TextTarget {
     var text = "", marked = ""
     var textBefore: String { text + marked }
-    func setMarked(_ text: String) { marked = text }
+    func setMarked(_ text: String, caret: Int) { marked = text }
+    func moveCaret(by offset: Int) {}
     func insert(_ text: String) { self.text += text; marked = "" }
     func deleteBackward() { _ = text.popLast() }
     func unmark() { text += marked; marked = "" }
@@ -35,7 +36,7 @@ func run() throws {
     let composer = Composer(target: field, converter: .init(
         start: { _ in },
         wait: { engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
-    ))
+    ), editor: engine)
 
     /// 打つたびに変換する。濁点などは「小゛゜」キーで打つ。
     func type(_ reading: String) {
@@ -57,6 +58,27 @@ func run() throws {
     composer.space()
     composer.enter()
     check(!composer.isComposing, "確定: " + field.text)
+
+    // 文節
+    field.text = ""
+    composer.forgetContext()
+    type("ここではきものをぬいでください")
+    composer.moveCursor(by: 1)
+    check(composer.clauses.first?.length == 3, "広げる: " + composer.clauses.map(\.text).joined(separator: "|"))
+    print("     候補:", composer.choices.prefix(8).joined(separator: " / "))
+    composer.enter()
+    check(composer.isComposing && !field.text.isEmpty, "文節まで確定: \(field.text) + 未確定 \(field.marked)")
+    composer.enter()
+    type("らいぶへんかん")
+    composer.moveCursor(by: -1)
+    check(composer.clauses.map(\.length) == [6, 1], "縮める: " + composer.clauses.map(\.text).joined(separator: "|"))
+    composer.delete()
+    check(composer.clause == nil, "戻す: " + field.marked)
+    composer.moveClause(by: 1)
+    composer.moveClause(by: 1)
+    composer.choose(1)
+    composer.enter()
+    check(!composer.isComposing, "選んで確定: " + field.text)
 
     // 落ちないこと
     for reading in ["ー", "ん", "っっっっっっ", "「」、。？！…〜", "ゔぁゔぃ", String(repeating: "あ", count: 80),

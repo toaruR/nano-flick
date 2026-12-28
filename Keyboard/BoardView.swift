@@ -3,108 +3,343 @@
 import NanoFlickCore
 import UIKit
 
-private extension FlickKey {
-    var symbol: String? {
-        switch action {
-        case .delete: "delete.left"
-        case .nextKeyboard: "globe"
-        case .dismiss: "keyboard.chevron.compact.down"
-        default: nil
-        }
-    }
+private extension CGPoint {
+    init(_ p: BoardPoint) { self.init(x: p.x, y: p.y) }
+}
 
-    var isCharacter: Bool {
+private extension BoardPoint {
+    init(_ p: CGPoint) { self.init(Double(p.x), Double(p.y)) }
+}
+
+extension UIColor {
+    convenience init(_ tone: BoardImageTone) { self.init(white: tone.white, alpha: tone.alpha) }
+}
+
+enum KeyColors {
+    static let character = UIColor.secondarySystemGroupedBackground
+    static let function = UIColor.systemGray4
+    static let pressed = UIColor.systemGray3
+    static let border = UIColor.separator
+    static let shadow = UIColor.black.withAlphaComponent(0.25)
+}
+
+/// 調整しているもの。
+enum BoardEditTarget {
+    case board, keys
+}
+
+private extension FlickKey {
+    /// 触れた瞬間に働き、押し続けると繰り返すキー。
+    var repeats: Bool {
         switch action {
-        case .kana, .text, .modifyKana, .shift, .space: true
+        case .delete, .moveCursor: true
         default: false
         }
     }
 }
 
-/// ボタン 1 個。タッチは BoardView がまとめて受ける。
-private final class KeyView: UIView {
+/// 変形した四角形のボタン 1 個。
+private final class KeyCapView: UIView {
     var onActivate: (() -> Void)?
+
     private let label = UILabel()
     private let icon = UIImageView()
     private var key: FlickKey?
-    private var isShifted = false
-    private var pressed: FlickDirection?
+    private var shiftMode = ShiftMode.off
+    private var direction: FlickDirection?
+    private var isSelected = false
+    /// 背景画像があるときのキーの濃さ。
+    private var imageOpacity: Double?
+    private var corners: [CGPoint] = []
+
+    override static var layerClass: AnyClass { CAShapeLayer.self }
+    private var shape: CAShapeLayer { layer as! CAShapeLayer }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         isAccessibilityElement = true
         accessibilityTraits = .keyboardKey
-        layer.cornerRadius = 7
+        shape.shadowOffset = CGSize(width: 0, height: 1)
+        shape.shadowRadius = 0
+        shape.shadowOpacity = 1
         label.textAlignment = .center
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.5
+        label.baselineAdjustment = .alignCenters
         icon.contentMode = .center
-        icon.tintColor = .label
-        for view in [label, icon] {
-            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            addSubview(view)
-        }
+        addSubview(label)
+        addSubview(icon)
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func accessibilityActivate() -> Bool {
         onActivate?()
         return true
     }
 
-    func configure(_ key: FlickKey, isShifted: Bool) {
-        guard self.key != key || self.isShifted != isShifted else { return }
+    func configure(key: FlickKey, shiftMode: ShiftMode, isSelected: Bool, imageOpacity: Double?) {
+        guard self.key != key || self.shiftMode != shiftMode || self.isSelected != isSelected
+            || self.imageOpacity != imageOpacity else { return }
+        self.imageOpacity = imageOpacity
         self.key = key
-        self.isShifted = isShifted
+        self.shiftMode = shiftMode
+        self.isSelected = isSelected
         accessibilityLabel = key.name
-        icon.image = key.symbol.flatMap { UIImage(systemName: $0) }
         refresh()
     }
 
+    /// 押している方向。nil なら押していない。
     func setPressed(_ direction: FlickDirection?) {
-        guard pressed != direction else { return }
-        pressed = direction
+        guard self.direction != direction else { return }
+        self.direction = direction
         refresh()
+    }
+
+    /// corners は親 View の座標。
+    func place(corners: [CGPoint], center: CGPoint) {
+        guard self.corners != corners else { return }
+        self.corners = corners
+        let xs = corners.map(\.x), ys = corners.map(\.y)
+        let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        frame = box
+        let local = corners.map { CGPoint(x: $0.x - box.minX, y: $0.y - box.minY) }
+        shape.path = Self.roundedPath(local, radius: 8)
+        shape.shadowPath = shape.path
+        // 斜めのボタンでは外接矩形より狭いので、辺の長さから文字の幅を決める
+        func side(_ a: Int, _ b: Int) -> CGFloat { hypot(local[a].x - local[b].x, local[a].y - local[b].y) }
+        let size = CGSize(width: max(8, min(side(0, 1), side(3, 2)) - 6), height: max(8, min(side(0, 3), side(1, 2)) - 4))
+        let middle = CGPoint(x: center.x - box.minX, y: center.y - box.minY)
+        label.bounds.size = size
+        label.center = middle
+        icon.bounds.size = size
+        icon.center = middle
+        CATransaction.commit()
+    }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previous) { refresh() }
+    }
+
+    private static func roundedPath(_ p: [CGPoint], radius: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: (p[3].x + p[0].x) / 2, y: (p[3].y + p[0].y) / 2))
+        for i in p.indices { path.addArc(tangent1End: p[i], tangent2End: p[(i + 1) % p.count], radius: radius) }
+        path.closeSubpath()
+        return path
+    }
+
+    private var symbolName: String? {
+        switch key?.action {
+        case .delete: "delete.left"
+        case .moveCursor(let steps): steps < 0 ? "arrow.left" : "arrow.right"
+        case .nextKeyboard: "globe"
+        case .dismiss: "keyboard.chevron.compact.down"
+        case .shift where shiftMode == .oneShot: "shift.fill"
+        case .shift where shiftMode == .capsLock: "capslock.fill"
+        default: nil
+        }
     }
 
     private func refresh() {
         guard let key else { return }
-        var text = key.label
-        var size: CGFloat = text.count == 1 ? 24 : 16
-        if let pressed, pressed != .center {
-            // 割り当てのない方向では空になり、何も入らないと分かる
-            text = key.preview(for: pressed)
-            size = 28
+        let isCharacter = switch key.action {
+        case .kana, .text, .modifyKana, .shift, .space: true
+        default: false
         }
-        if isShifted, key.isCharacter { text = text.uppercased() }
-        label.text = key.symbol == nil ? text : nil
-        label.font = .systemFont(ofSize: size)
-        let isActive = key.action == .shift && isShifted
-        if pressed != nil || isActive {
-            backgroundColor = .systemGray3
+        let isCommit = key.action == .enter && key.label == "確定"
+
+        let foreground: UIColor = isCommit ? .white : .label
+        let symbol = symbolName
+        icon.isHidden = symbol == nil
+        label.isHidden = symbol != nil
+        if let symbol {
+            icon.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18))
+            icon.tintColor = foreground
         } else {
-            backgroundColor = key.isCharacter ? .secondarySystemGroupedBackground : .systemGray4
+            let flicked = direction.flatMap { $0 == .center ? nil : $0 }
+            // 弾いている間は入力される文字を見せる。割り当てのない方向なら空にして、何も入らないと分かるようにする
+            var text = flicked.map(key.preview) ?? key.label
+            if shiftMode.isUppercase, isCharacter { text = text.uppercased() }
+            label.text = text
+            label.font = .systemFont(ofSize: flicked != nil ? 28 : text.count == 1 ? 24 : 16)
+            label.textColor = foreground
         }
+
+        let fill: UIColor
+        if isCommit {
+            fill = UIColor.tintColor.withAlphaComponent(direction != nil ? 0.65 : 0.88)
+        } else {
+            let isPressed = direction != nil || key.action == .shift && shiftMode != .off
+            if let imageOpacity {
+                fill = UIColor(BoardImageTone.key(isPressed ? .pressed : isCharacter ? .character : .function,
+                                                  dark: traitCollection.userInterfaceStyle == .dark, opacity: imageOpacity))
+            } else if isPressed {
+                fill = KeyColors.pressed
+            } else {
+                fill = isCharacter ? KeyColors.character : KeyColors.function
+            }
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shape.fillColor = fill.resolvedColor(with: traitCollection).cgColor
+        shape.strokeColor = (isSelected ? UIColor.tintColor : KeyColors.border).resolvedColor(with: traitCollection).cgColor
+        shape.lineWidth = isSelected ? 2.5 : 0.5
+        shape.shadowColor = KeyColors.shadow.resolvedColor(with: traitCollection).cgColor
+        CATransaction.commit()
     }
 }
 
-/// 12 キーの盤面。
+/// 調整中に重ねる枠線と 5 つのハンドル。
+private final class BoardHandlesView: UIView {
+    /// 画面の端はシステムのジェスチャーに取られやすく、指も届きにくいので、丸はこれより内側に描く。
+    private static let inset: CGFloat = 26
+
+    var shape = BoardShape() { didSet { if shape != oldValue { setNeedsLayout() } } }
+    var active: BoardHandle? { didSet { if active != oldValue { setNeedsLayout() } } }
+
+    // 線の形だけを渡す。draw で描くと、指を動かすたびに盤面の大きさの画像 (約 3MB) を作り直し、上限に近づく
+    private let lines = CAShapeLayer()
+    private let middle = CAShapeLayer()
+    private let circles = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        for line in [lines, middle, circles] {
+            line.fillColor = nil
+            line.lineWidth = line === middle ? 1 : 2
+            layer.addSublayer(line)
+        }
+        middle.lineDashPattern = [4, 4]
+        circles.strokeColor = UIColor.white.cgColor
+        updateColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 丸を描く位置。
+    func center(of handle: BoardHandle) -> CGPoint {
+        let p = shape.position(of: handle)
+        return CGPoint(
+            x: min(bounds.width - Self.inset, max(Self.inset, p.x * bounds.width)),
+            y: min(bounds.height - Self.inset, max(Self.inset, p.y * bounds.height))
+        )
+    }
+
+    func nearest(to point: CGPoint) -> BoardHandle {
+        func distance(_ handle: BoardHandle) -> CGFloat {
+            let c = center(of: handle)
+            return hypot(c.x - point.x, c.y - point.y)
+        }
+        return BoardHandle.allCases.min { distance($0) < distance($1) }!
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updatePaths()
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateColors()
+    }
+
+    private func updateColors() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let tint = tintColor.resolvedColor(with: traitCollection).cgColor
+        lines.strokeColor = tint
+        middle.strokeColor = tint
+        circles.fillColor = tint
+        CATransaction.commit()
+    }
+
+    private func updatePaths() {
+        func point(_ u: Double, _ v: Double) -> CGPoint {
+            let p = shape.map(u, v)
+            return CGPoint(x: p.x * bounds.width, y: p.y * bounds.height)
+        }
+        let solid = CGMutablePath(), dashed = CGMutablePath(), round = CGMutablePath()
+        let steps = stride(from: 0.0, through: 1.0, by: 0.05)
+        for t in [0, 0.5, 1] {
+            let path = t == 0.5 ? dashed : solid
+            path.addLines(between: steps.map { point($0, t) })
+            path.addLines(between: steps.map { point(t, $0) })
+        }
+        for handle in BoardHandle.allCases {
+            // つかんだときは指の外まで広げて、つかめたことが見えるようにする
+            let radius: CGFloat = handle == active ? 25 : 14
+            let center = center(of: handle)
+            let p = shape.position(of: handle)
+            solid.addLines(between: [center, CGPoint(x: p.x * bounds.width, y: p.y * bounds.height)])
+            round.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        lines.path = solid
+        middle.path = dashed
+        circles.path = round
+        CATransaction.commit()
+    }
+}
+
+/// フリック入力の盤面。入力と、位置の調整の両方を受け持つ。
 final class BoardView: UIView, UIInputViewAudioFeedback {
-    var onAction: ((KeyAction) -> Void)?
     var enableInputClicksWhenVisible: Bool { true }
 
-    private struct Press {
+    var onAction: ((KeyAction) -> Void)?
+    /// 「変換」を押したまま左右に動かした (右が正)。
+    var onSpaceSlide: ((Int) -> Void)?
+    var onSelect: ((String?) -> Void)?
+    var onEditBegan: (() -> Void)?
+    var onEditChanged: ((BoardShape) -> Void)?
+    var onEditEnded: (() -> Void)?
+
+    /// 押している指 1 本。途中で配列が切り替わっても、押し始めたときのキーのまま扱う。
+    private final class Press {
         let key: FlickKey
         let start: CGPoint
+        var direction = FlickDirection.center
+        /// 空白キーを滑らせているときの、次に数え始める位置。
+        var slide: CGFloat?
         var timer: Timer?
+
+        init(key: FlickKey, start: CGPoint) {
+            self.key = key
+            self.start = start
+        }
+    }
+
+    private struct Drag {
+        enum Target {
+            case handle(BoardHandle)
+            case key(FlickKey)
+        }
+
+        let touch: UITouch
+        let target: Target
+        let start: CGPoint
+        /// 指とつかんだものの中心のずれ。つかんだ瞬間に飛ばないようにする。
+        let offset: CGPoint
+        var moved = false
     }
 
     private var keys: [FlickKey] = []
-    private var views: [String: KeyView] = [:]
+    private var shape = BoardShape()
+    private var editTarget: BoardEditTarget?
+    private var geometry: BoardGeometry?
+    private var geometrySize = CGSize.zero
+    private var caps: [String: KeyCapView] = [:]
     private var presses: [UITouch: Press] = [:]
+    private var drag: Drag?
+    private let handles = BoardHandlesView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -112,41 +347,59 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ keys: [FlickKey], isShifted: Bool) {
-        self.keys = keys
-        let slots = Set(keys.map(\.slot))
-        for (slot, view) in views where !slots.contains(slot) {
-            view.removeFromSuperview()
-            views[slot] = nil
+    func apply(keys: [FlickKey], shape: BoardShape, shiftMode: ShiftMode, editTarget: BoardEditTarget?, selectedSlot: String?, imageOpacity: Double?) {
+        if self.editTarget != editTarget {
+            cancelTouches()
+            self.editTarget = editTarget
+            showHandles(editTarget == .board)
         }
+        if self.shape != shape || self.keys.map(\.slot) != keys.map(\.slot) { geometry = nil }
+        self.keys = keys
+        self.shape = shape
+        handles.shape = shape
         for key in keys {
-            let view = views[key.slot] ?? KeyView()
-            if view.superview == nil {
-                views[key.slot] = view
-                addSubview(view)
-            }
-            view.onActivate = { [weak self] in self?.onAction?(key.action) }
-            view.configure(key, isShifted: isShifted)
+            let cap = caps[key.slot] ?? {
+                let cap = KeyCapView()
+                caps[key.slot] = cap
+                addSubview(cap)
+                if handles.superview != nil { bringSubviewToFront(handles) }
+                return cap
+            }()
+            cap.onActivate = { [weak self] in self?.onAction?(key.action) }
+            cap.configure(key: key, shiftMode: shiftMode, isSelected: key.slot == selectedSlot,
+                          imageOpacity: imageOpacity)
         }
         setNeedsLayout()
     }
 
+    /// 調整中だけ画面に入れる。
+    private func showHandles(_ show: Bool) {
+        if show { addSubview(handles) } else { handles.removeFromSuperview() }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        for key in keys { views[key.slot]?.frame = cell(of: key).insetBy(dx: 3, dy: 3) }
+        handles.frame = bounds
+        guard bounds.width > 0, bounds.height > 0, geometry == nil || geometrySize != bounds.size else { return }
+        let next = BoardGeometry(shape: shape, slots: keys.map { ($0.slot, $0.rect) },
+                                 width: Double(bounds.width), height: Double(bounds.height))
+        geometry = next
+        geometrySize = bounds.size
+        for key in next.keys {
+            caps[key.slot]?.place(corners: key.corners.map { CGPoint($0) }, center: CGPoint(key.center))
+        }
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
-        if newWindow == nil { for touch in presses.keys { cancel(touch) } }
+        if newWindow == nil { cancelTouches() }
     }
 
-    private func cell(of key: FlickKey) -> CGRect {
-        let width = bounds.width / CGFloat(Layouts.columns), height = bounds.height / CGFloat(Layouts.rows)
-        return CGRect(x: CGFloat(key.column) * width, y: CGFloat(key.row) * height,
-                      width: width, height: height * CGFloat(key.rows))
+    private func key(at point: CGPoint) -> FlickKey? {
+        guard let slot = geometry?.slot(at: BoardPoint(point)) else { return nil }
+        return keys.first { $0.slot == slot }
     }
 
     // MARK: - タッチ
@@ -154,66 +407,182 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let point = touch.location(in: self)
-            guard let key = keys.first(where: { cell(of: $0).contains(point) }) else { continue }
-            // 両手で速く打つと次の指が先に触れる。打った順に入るよう、前の指をここで確定する
-            for earlier in presses.keys { finish(earlier) }
-            presses[touch] = Press(key: key, start: point)
-            views[key.slot]?.setPressed(.center)
-            UIDevice.current.playInputClick()
-            if key.action == .delete {
-                onAction?(.delete)
-                repeatDelete(touch, after: 0.4)
+            if editTarget != nil {
+                if drag == nil { beginDrag(touch, at: point) }
+            } else if let key = key(at: point) {
+                // 両手で速く打つと次の指が先に触れる。打った順に入るよう、前の指をここで確定する
+                finishEarlierPresses()
+                beginPress(touch, key: key, at: point)
             }
         }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
-            guard let press = presses[touch], !press.key.flicks.isEmpty else { continue }
-            views[press.key.slot]?.setPressed(direction(of: touch, press))
+            let point = touch.location(in: self)
+            if drag?.touch === touch {
+                continueDrag(to: point)
+            } else if let press = presses[touch] {
+                if press.key.action == .space {
+                    slideSpace(press, to: point.x)
+                } else if !press.key.flicks.isEmpty {
+                    press.direction = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
+                    caps[press.key.slot]?.setPressed(press.direction)
+                }
+            }
         }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches { finish(touch) }
+        for touch in touches {
+            if drag?.touch === touch {
+                endDrag()
+            } else {
+                finishPress(touch, at: touch.location(in: self))
+            }
+        }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches { cancel(touch) }
-    }
-
-    private func direction(of touch: UITouch, _ press: Press) -> FlickDirection {
-        let point = touch.location(in: self)
-        return FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
-    }
-
-    private func finish(_ touch: UITouch) {
-        guard let press = presses[touch] else { return }
-        cancel(touch)
-        guard press.key.action != .delete else { return }
-        if press.key.flicks.isEmpty {
-            // 押し間違えたら、ボタンの外で離せば取り消せる
-            if cell(of: press.key).contains(touch.location(in: self)) { onAction?(press.key.action) }
-        } else if let action = press.key.action(for: direction(of: touch, press)) {
-            onAction?(action)
+        for touch in touches {
+            if drag?.touch === touch { endDrag() }
+            if let press = presses.removeValue(forKey: touch) { release(press) }
         }
     }
 
-    private func cancel(_ touch: UITouch) {
-        guard let press = presses.removeValue(forKey: touch) else { return }
-        press.timer?.invalidate()
-        views[press.key.slot]?.setPressed(nil)
+    private func cancelTouches() {
+        if drag != nil { endDrag() }
+        let active = presses.values
+        presses = [:]
+        active.forEach(release)
     }
 
-    private func repeatDelete(_ touch: UITouch, after delay: TimeInterval) {
-        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.presses[touch] != nil else { return }
-                self.onAction?(.delete)
-                self.repeatDelete(touch, after: 0.075)
+    // MARK: - 入力
+
+    private func beginPress(_ touch: UITouch, key: FlickKey, at point: CGPoint) {
+        let press = Press(key: key, start: point)
+        presses[touch] = press
+        caps[key.slot]?.setPressed(.center)
+        UIDevice.current.playInputClick()
+        switch key.action {
+        case .delete, .moveCursor:
+            onAction?(key.action)
+            schedule(press, after: 0.4) { [weak self, weak press] in
+                guard let self, let press else { return }
+                self.repeatAction(press, count: 0)
             }
+        default:
+            break
         }
+    }
+
+    private func finishPress(_ touch: UITouch, at point: CGPoint) {
+        guard let press = presses.removeValue(forKey: touch) else { return }
+        release(press)
+        switch press.key.action {
+        case .delete, .moveCursor:
+            break
+        case .space:
+            if press.slide == nil { onAction?(.space) }
+        case .kana, .text:
+            let direction = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
+            if let action = press.key.action(for: direction) { onAction?(action) }
+        default:
+            // 押し間違えたら、ボタンの外で離せば取り消せる
+            if key(at: point)?.slot == press.key.slot { onAction?(press.key.action) }
+        }
+    }
+
+    private func finishEarlierPresses() {
+        for (touch, press) in presses where !press.key.repeats && press.slide == nil {
+            finishPress(touch, at: touch.location(in: self))
+        }
+    }
+
+    private func release(_ press: Press) {
+        press.timer?.invalidate()
+        press.timer = nil
+        caps[press.key.slot]?.setPressed(nil)
+    }
+
+    private func repeatAction(_ press: Press, count: Int) {
+        onAction?(press.key.action)
+        schedule(press, after: count < 20 ? 0.075 : 0.035) { [weak self, weak press] in
+            guard let self, let press else { return }
+            self.repeatAction(press, count: count + 1)
+        }
+    }
+
+    private func schedule(_ press: Press, after interval: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+        press.timer?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: false) { _ in MainActor.assumeIsolated { body() } }
+        press.timer = timer
         RunLoop.main.add(timer, forMode: .common)
-        presses[touch]?.timer = timer
+    }
+
+    /// 少し動かしただけのタップと区別してから、一定の幅ごとに 1 つ進める。
+    private func slideSpace(_ press: Press, to x: CGFloat) {
+        let step: CGFloat = 16
+        if press.slide == nil {
+            guard abs(x - press.start.x) >= step * 1.25 else { return }
+            press.slide = press.start.x
+        }
+        let steps = Int((x - press.slide!) / step)
+        guard steps != 0 else { return }
+        press.slide! += CGFloat(steps) * step
+        onSpaceSlide?(steps)
+    }
+
+    // MARK: - 位置の調整
+
+    private func beginDrag(_ touch: UITouch, at point: CGPoint) {
+        guard let geometry else { return }
+        switch editTarget {
+        case .board:
+            // 丸に正確に触れなくても、一番近い丸をつかむ
+            let handle = handles.nearest(to: point)
+            let p = shape.position(of: handle)
+            handles.active = handle
+            drag = Drag(touch: touch, target: .handle(handle), start: point,
+                        offset: CGPoint(x: p.x * bounds.width - point.x, y: p.y * bounds.height - point.y))
+        case .keys:
+            guard let key = key(at: point), let center = geometry.keys.first(where: { $0.slot == key.slot })?.center else {
+                onSelect?(nil)
+                return
+            }
+            onSelect?(key.slot)
+            drag = Drag(touch: touch, target: .key(key), start: point,
+                        offset: CGPoint(x: center.x - point.x, y: center.y - point.y))
+        case nil:
+            break
+        }
+    }
+
+    private func continueDrag(to point: CGPoint) {
+        guard var current = drag, bounds.width > 0, bounds.height > 0 else { return }
+        if !current.moved {
+            // 選ぶだけのタップで位置がずれないようにする
+            guard hypot(point.x - current.start.x, point.y - current.start.y) >= 4 else { return }
+            current.moved = true
+            drag = current
+            onEditBegan?()
+        }
+        let target = BoardPoint(
+            Double((point.x + current.offset.x) / bounds.width),
+            Double((point.y + current.offset.y) / bounds.height)
+        )
+        var next = shape
+        switch current.target {
+        case .handle(let handle): next.move(handle, to: target)
+        case .key(let key): next.moveKey(key.slot, base: key.rect, to: target)
+        }
+        onEditChanged?(next)
+    }
+
+    private func endDrag() {
+        let moved = drag?.moved == true
+        drag = nil
+        handles.active = nil
+        if moved { onEditEnded?() }
     }
 }

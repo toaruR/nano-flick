@@ -7,15 +7,51 @@ import Testing
 @MainActor
 final class FakeField: TextTarget {
     var text = "", marked = "", log: [String] = []
-    var textBefore: String { text + marked }
-    func setMarked(_ text: String) { marked = text; log.append("mark \(text)") }
+    var caret = 0
+    var textBefore: String { text + String(decoding: marked.utf16.prefix(caret), as: UTF16.self) }
+    func setMarked(_ text: String, caret: Int) {
+        marked = text
+        self.caret = caret
+        log.append("mark \(text)")
+    }
+    func moveCaret(by offset: Int) { log.append("move \(offset)") }
     func insert(_ text: String) { self.text += text; marked = ""; log.append("insert \(text)") }
     func deleteBackward() { if marked.isEmpty { _ = text.popLast() } else { marked.removeLast() }; log.append("delete") }
     func unmark() { text += marked; marked = ""; log.append("unmark") }
 }
 
+/// 読みを 2 文字ずつの文節に分ける。表記は読みを < > で囲んだもの。
+final class FakeEditor: ClauseEditing {
+    private var reading: [Character] = [], lengths: [Int] = []
+    private(set) var isOpen = false
+
+    private func clauses() -> [Clause] {
+        var at = 0
+        return lengths.map { length in
+            defer { at += length }
+            return Clause(length: length, text: "<" + String(reading[at..<at + length]) + ">")
+        }
+    }
+    func openClauses(_ request: ConversionRequest, shown: String) -> [Clause]? {
+        isOpen = true
+        reading = Array(request.reading)
+        lengths = stride(from: 0, to: reading.count, by: 2).map { min(2, reading.count - $0) }
+        return clauses()
+    }
+    func resizeClause(_ index: Int, by delta: Int) -> [Clause]? {
+        let before = lengths[..<index].reduce(0, +), length = lengths[index] + delta
+        guard length > 0, before + length <= reading.count else { return nil }
+        let rest = reading.count - before - length
+        lengths = lengths[..<index] + [length] + (rest > 0 ? [rest] : [])
+        return clauses()
+    }
+    func clauseOptions(_ index: Int) -> [String] { [clauses()[index].text, "別", "他"] }
+    func closeClauses() { isOpen = false }
+}
+
 @MainActor
 final class ComposerTests {
+    private let editor = FakeEditor()
     private var field = FakeField()
     private var requests: [ConversionRequest] = []
     private var clock = 0.0
@@ -29,6 +65,7 @@ final class ComposerTests {
         Composer(target: field,
                  converter: .init(start: { [unowned self] in requests.append($0) },
                                   wait: { [unowned self] in isReady ? convert($0.reading) : nil }),
+                 editor: isReady ? editor : nil,
                  now: { [unowned self] in clock })
     }
 
@@ -181,6 +218,109 @@ final class ComposerTests {
         #expect(field.text == "<" + String(repeating: "あ", count: 80) + ">")
     }
 
+    @Test func leftArrowShrinksTheWholeThenTheClause() {
+        let composer = makeComposer()
+        type("にほんがすき", composer)
+        composer.moveCursor(by: -1)
+        #expect(field.marked == "<にほんがす><き>")
+        #expect(field.caret == "<にほんがす>".utf16.count)
+        composer.moveCursor(by: -1)
+        #expect(field.marked == "<にほんが><すき>")
+        composer.moveCursor(by: 1)
+        #expect(field.marked == "<にほんがす><き>")
+        #expect(composer.choices == ["<にほんがす>", "別", "他"])
+        #expect(composer.chosen == 0)
+    }
+
+    @Test func rightArrowGrowsTheFirstClause() {
+        let composer = makeComposer()
+        type("にほんがすき", composer)
+        composer.moveCursor(by: 1)
+        #expect(field.marked == "<にほん><がすき>")
+    }
+
+    @Test func oneKanaCannotBeSplit() {
+        let composer = makeComposer()
+        type("き", composer)
+        composer.moveCursor(by: -1)
+        #expect(field.marked == "<き>")
+        composer.enter()
+        #expect(field.text == "<き>")
+    }
+
+    @Test func enterCommitsThroughTheClauseAndKeepsTheRest() {
+        let composer = makeComposer()
+        type("にほんがすき", composer)
+        composer.moveClause(by: 1)
+        composer.choose(1) // 「にほ」を替えて次へ
+        #expect(field.marked == "別<んが><すき>")
+        #expect(composer.clause == 1)
+        composer.space()
+        #expect(field.marked == "別別<すき>")
+        composer.enter()
+        #expect(field.text == "別別")
+        #expect(field.marked == "<すき>")
+        #expect(composer.isComposing && composer.clause == nil && !editor.isOpen)
+        #expect(requests.last?.context == "別別")
+        #expect(requests.last?.reading == "すき")
+        composer.enter()
+        #expect(field.text == "別別<すき>")
+    }
+
+    @Test func resizingKeepsEarlierChoices() {
+        let composer = makeComposer()
+        type("にほんがすき", composer)
+        composer.moveClause(by: 1)
+        composer.choose(2)
+        composer.moveCursor(by: 1)
+        #expect(field.marked == "他<んがす><き>")
+        composer.moveClause(by: -5)
+        #expect(composer.clause == 0)
+        composer.moveClause(by: 9)
+        #expect(composer.clause == 2)
+        composer.enter()
+        #expect(field.text == "他<んがす><き>")
+    }
+
+    @Test func deleteLeavesClausesAndTypingCommitsThem() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.moveClause(by: -1)
+        #expect(composer.clause == 1)
+        composer.delete()
+        #expect(field.marked == "日本")
+        #expect(composer.clause == nil && !editor.isOpen)
+        composer.moveClause(by: 1)
+        composer.type("に")
+        #expect(field.text == "<にほ><ん>")
+        #expect(field.marked == "に")
+    }
+
+    @Test func caretInsideTheClausesIsNotMistakenForLost() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.moveClause(by: 1)
+        clock = 1
+        #expect(!composer.dropIfLost())
+        field.marked = ""
+        #expect(composer.dropIfLost())
+    }
+
+    @Test func arrowsMoveTheCaretWhenNothingIsComposed() {
+        let composer = makeComposer()
+        composer.moveCursor(by: -1)
+        composer.moveClause(by: 3)
+        #expect(field.log == ["move -1", "move 3"])
+    }
+
+    @Test func arrowsDoNothingWithoutTheEngine() {
+        isReady = false
+        let composer = makeComposer()
+        type("にほん", composer, answer: false)
+        composer.moveCursor(by: -1)
+        #expect(field.marked == "にほん")
+    }
+
     @Test func clearedFieldForgetsTheComposition() {
         let composer = makeComposer()
         type("にほん", composer)
@@ -222,13 +362,17 @@ struct LayoutTests {
     @Test func keysFillTheBoardWithoutOverlap() {
         for id in LayoutId.allCases {
             for globe in [false, true] {
+                // 0.5 列ごとのマスに分けて数える
                 var cells = Set<Int>()
                 for key in Layouts.keys(id, needsGlobe: globe, isComposing: false, enterLabel: "改行") {
-                    for row in key.row..<key.row + key.rows {
-                        #expect(cells.insert(row * 10 + key.column).inserted, "\(id) \(key.slot)")
+                    for y in 0..<Int((key.rect.height * 4).rounded()) {
+                        for x in 0..<Int((key.rect.width * 10).rounded()) {
+                            let cell = (Int((key.rect.y * 4).rounded()) + y) * 10 + Int((key.rect.x * 10).rounded()) + x
+                            #expect(cells.insert(cell).inserted, "\(id) \(key.slot)")
+                        }
                     }
                 }
-                #expect(cells.count == Layouts.columns * Layouts.rows)
+                #expect(cells.count == 40)
             }
         }
     }

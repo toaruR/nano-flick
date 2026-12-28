@@ -2,6 +2,7 @@
 
 import CNano
 import Foundation
+import NanoFlickCore
 
 /// 変換エンジン。1 本の列で順番に動かし、古くなった依頼は飛ばす。
 public final class NanoEngine: @unchecked Sendable {
@@ -12,6 +13,7 @@ public final class NanoEngine: @unchecked Sendable {
     // queue の中だけで触る
     private var runtime: OpaquePointer?
     private var lastContext = ""
+    private var clauses: OpaquePointer?
     // lock で守る
     private var latest = 0
     private var lastMilliseconds = 0.0
@@ -73,9 +75,61 @@ public final class NanoEngine: @unchecked Sendable {
         var list = MitsumeGgmlCandidateList()
         guard mitsume_ggml_convert_live(runtime, context, reading, Self.candidateLimit, &list) == 0 else { return [] }
         defer { mitsume_ggml_candidate_list_free(&list) }
-        let results = UnsafeBufferPointer(start: list.items, count: list.count).map { String(cString: $0.text) }
+        let results = Self.texts(list)
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
         lock.withLock { lastMilliseconds = elapsed }
         return results
+    }
+}
+
+extension NanoEngine: ClauseEditing {
+    static let clauseOptionLimit: UInt32 = 40
+
+    public func openClauses(_ request: ConversionRequest, shown: String) -> [Clause]? {
+        queue.sync {
+            guard let runtime else { return nil }
+            free()
+            clauses = nano_clauses_open(runtime, request.context, request.reading, shown)
+            return list()
+        }
+    }
+
+    public func resizeClause(_ index: Int, by delta: Int) -> [Clause]? {
+        queue.sync {
+            guard let runtime, let clauses, nano_clauses_resize(runtime, clauses, index, Int32(delta)) else { return nil }
+            return list()
+        }
+    }
+
+    public func clauseOptions(_ index: Int) -> [String] {
+        queue.sync {
+            var list = MitsumeGgmlCandidateList()
+            guard let runtime, let clauses,
+                  nano_clauses_options(runtime, clauses, index, Self.clauseOptionLimit, &list) == 0 else { return [] }
+            defer { mitsume_ggml_candidate_list_free(&list) }
+            return Self.texts(list)
+        }
+    }
+
+    public func closeClauses() {
+        queue.async { [self] in free() }
+    }
+
+    private func free() {
+        nano_clauses_free(clauses)
+        clauses = nil
+    }
+
+    private func list() -> [Clause]? {
+        guard let clauses else { return nil }
+        return (0..<nano_clauses_count(clauses)).map { index in
+            let text = nano_clauses_text(clauses, index)
+            defer { nano_string_free(text) }
+            return Clause(length: nano_clauses_length(clauses, index), text: text.map { String(cString: $0) } ?? "")
+        }
+    }
+
+    fileprivate static func texts(_ list: MitsumeGgmlCandidateList) -> [String] {
+        UnsafeBufferPointer(start: list.items, count: list.count).map { String(cString: $0.text) }
     }
 }

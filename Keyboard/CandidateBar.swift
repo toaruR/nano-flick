@@ -5,9 +5,11 @@ import UIKit
 /// 横に並べた候補。候補がないときは、試作の確認用にメモリと速さを出す。
 final class CandidateBar: UIView {
     var onChoose: ((Int) -> Void)?
+    var onAdjust: (() -> Void)?
 
     private let scroll = UIScrollView()
     private let status = UILabel()
+    private let adjust = UIButton(type: .system)
     private var buttons: [UIButton] = []
     private var titles: [String] = []
 
@@ -19,12 +21,17 @@ final class CandidateBar: UIView {
         status.adjustsFontSizeToFitWidth = true
         addSubview(scroll)
         addSubview(status)
+        adjust.setImage(UIImage(systemName: "slider.horizontal.3"), for: .normal)
+        adjust.accessibilityLabel = "盤面を調整"
+        adjust.addAction(UIAction { [weak self] _ in self?.onAdjust?() }, for: .touchUpInside)
+        addSubview(adjust)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ candidates: [String], selected: Int?, status text: String) {
+    func show(_ candidates: [String], selected: Int?, status text: String, canAdjust: Bool) {
+        adjust.isHidden = !canAdjust
         status.isHidden = !candidates.isEmpty
         status.text = text
         if titles != candidates {
@@ -49,7 +56,8 @@ final class CandidateBar: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         scroll.frame = bounds
-        status.frame = bounds.insetBy(dx: 12, dy: 0)
+        status.frame = CGRect(x: 12, y: 0, width: max(0, bounds.width - 12 - 52), height: bounds.height)
+        adjust.frame = CGRect(x: bounds.width - 48, y: 0, width: 48, height: bounds.height)
         var x: CGFloat = 4
         for button in buttons.prefix(titles.count) {
             let width = max(44, button.intrinsicContentSize.width + 20)

@@ -17,6 +17,8 @@ public enum KeyAction: Sendable, Equatable {
     case delete
     case space
     case enter
+    /// カーソルを動かす。未確定の間は、文節の区切りを動かす。
+    case moveCursor(Int)
     case switchLayout(LayoutId)
     case nextKeyboard
     case dismiss
@@ -42,19 +44,17 @@ public enum FlickDirection: Sendable, CaseIterable {
 public struct FlickKey: Sendable, Equatable {
     /// 盤面での場所。配列を切り替えても同じ場所なら同じ名前。
     public let slot: String
-    /// 5 列 × 4 段のどこか。
-    public let column, row, rows: Int
+    /// 変形する前の盤面 (1 × 1) での場所。
+    public let rect: BoardRect
     public let label: String
     public let name: String
     public let action: KeyAction
     public let flicks: [FlickDirection: KeyAction]
 
-    init(_ slot: String, _ column: Int, _ row: Int, rows: Int = 1, _ label: String, _ action: KeyAction,
+    init(_ slot: String, _ column: Double, _ row: Int, columns: Double = 1, rows: Int = 1, _ label: String, _ action: KeyAction,
          flicks: [FlickDirection: KeyAction] = [:], name: String? = nil) {
         self.slot = slot
-        self.column = column
-        self.row = row
-        self.rows = rows
+        rect = BoardRect(column / 5, Double(row) / 4, columns / 5, Double(rows) / 4)
         self.label = label
         self.name = name ?? label
         self.action = action
@@ -77,9 +77,22 @@ public struct FlickKey: Sendable, Equatable {
     }
 }
 
-public enum Layouts {
-    public static let columns = 5, rows = 4
+public enum ShiftMode: Sendable, Equatable {
+    case off, oneShot, capsLock
 
+    public var isUppercase: Bool { self != .off }
+
+    public mutating func tap(isDoubleTap: Bool) {
+        self = isDoubleTap ? .capsLock : (self == .off ? .oneShot : .off)
+    }
+
+    public mutating func consumeAfterCharacter() {
+        if self == .oneShot { self = .off }
+    }
+}
+
+/// 5 列 × 4 段の盤面。
+public enum Layouts {
     // 順に タップ・左・上・右・下。空白は割り当てなし
     private static let kana = [
         "あいうえお", "かきくけこ", "さしすせそ",
@@ -115,7 +128,9 @@ public enum Layouts {
             FlickKey("side2", 0, 2, rows: needsGlobe ? 1 : 2, "閉じる", .dismiss, name: "キーボードを閉じる"),
             FlickKey("delete", 4, 0, "⌫", .delete, name: "削除"),
             FlickKey("space", 4, 1, isComposing ? "変換" : "空白", .space),
-            FlickKey("enter", 4, 2, rows: 2, isComposing ? "確定" : enterLabel, .enter),
+            FlickKey("left", 4, 2, columns: 0.5, "←", .moveCursor(-1), name: "カーソルを左へ"),
+            FlickKey("right", 4.5, 2, columns: 0.5, "→", .moveCursor(1), name: "カーソルを右へ"),
+            FlickKey("enter", 4, 3, isComposing ? "確定" : enterLabel, .enter),
         ]
         if needsGlobe { keys.append(FlickKey("side3", 0, 3, "🌐", .nextKeyboard, name: "次のキーボード")) }
 
@@ -125,7 +140,7 @@ public enum Layouts {
         case .number: number
         }
         for (index, characters) in table.enumerated() {
-            let slot = "key\(index)", column = 1 + index % 3, row = index / 3
+            let slot = "key\(index)", column = Double(1 + index % 3), row = index / 3
             guard !characters.isEmpty else {
                 keys.append(id == .kana
                     ? FlickKey(slot, column, row, "小゛゜", .modifyKana, name: "濁点、半濁点、小文字")

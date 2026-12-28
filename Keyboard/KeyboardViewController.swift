@@ -7,13 +7,24 @@ import UIKit
 final class KeyboardViewController: UIInputViewController, TextTarget {
     /// 画面を開き直してもモデルを読み直さないように、プロセスで 1 つだけ持つ。
     private static let engine = NanoEngine()
-    private static let barHeight: CGFloat = 42
+    private static let barHeight = CGFloat(KeyboardSize.bar)
 
     private let board = BoardView()
     private let bar = CandidateBar()
+    private let adjustBar = AdjustBar()
+    private let background = BackgroundView()
     private var layout = LayoutId.kana
-    private var isShifted = false
-    private var engineState = "変換を準備中"
+    private var shift = ShiftMode.off
+    private var lastShiftTap = TimeInterval(0)
+
+    // 盤面の調整。形は縦と横で別に、キーボード自身の領域に保存する
+    private var isLandscape = false
+    private var shape = BoardShape()
+    private var editing: BoardEditTarget?
+    private var selectedSlot: String?
+    private var undoStack: [BoardShape] = []
+    private static let preparing = "変換を準備中"
+    private var engineState = KeyboardViewController.preparing
     private var height: NSLayoutConstraint?
     private var watch: Timer?
 
@@ -24,15 +35,19 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             }
         },
         wait: { Self.engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
-    ))
+    ), editor: Self.engine)
 
     // MARK: - 画面
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.addSubview(bar)
-        view.addSubview(board)
+        for part in [background, bar, adjustBar, board] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0) }
+        board.onSpaceSlide = { [weak self] steps in
+            self?.composer.moveClause(by: steps)
+            self?.refresh()
+        }
+        connectAdjusting()
         bar.onChoose = { [weak self] in self?.composer.choose($0) }
         composer.onUpdate = { [weak self] in self?.refresh() }
 
@@ -42,6 +57,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
                 guard let self else { return }
                 self.engineState = ok ? "" : "変換を開始できません。かなだけ入力できます"
                 if ok { self.composer.converterReady() }
+                self.showBackground() // モデルを読んだあとの残りで決める
                 self.refresh()
             }
         }
@@ -49,6 +65,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        isLandscape = screenIsLandscape
+        shape = loadShape()
+        if hasFullAccess { BackgroundView.receive() }
+        if engineState != Self.preparing { showBackground() }
         updateHeight()
         refresh()
         let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
@@ -64,24 +84,56 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         watch?.invalidate()
         watch = nil
         composer.abandon()
+        stopAdjusting()
+        background.clear()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if isLandscape != screenIsLandscape { turn() }
         updateHeight()
+        background.frame = view.bounds
         let area = view.bounds.inset(by: UIEdgeInsets(top: 0, left: view.safeAreaInsets.left, bottom: 0, right: view.safeAreaInsets.right))
         bar.frame = CGRect(x: area.minX, y: 0, width: area.width, height: Self.barHeight)
+        adjustBar.frame = bar.frame
         board.frame = CGRect(x: area.minX + 3, y: Self.barHeight, width: area.width - 6, height: max(0, area.height - Self.barHeight - 3))
     }
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         Self.engine.releaseCaches()
+        background.clear()
+        refresh()
+    }
+
+    private var screenIsLandscape: Bool {
+        let screen = view.window?.windowScene?.screen.bounds ?? UIScreen.main.bounds
+        return screen.width > screen.height
+    }
+
+    /// 画面の向きが変わった。
+    private func turn() {
+        isLandscape = screenIsLandscape
+        shape = loadShape()
+        selectedSlot = nil
+        undoStack = []
+        if background.keyOpacity != nil { showBackground() }
+        refresh()
+    }
+
+    private func showBackground() {
+        background.show(landscape: isLandscape, availableBytes: NanoEngine.memory.left)
+        let hasImage = background.keyOpacity != nil
+        // 帯の文字が画像に埋もれないように、文字のキーと同じ色を敷く
+        let color: UIColor = hasImage ? UIColor {
+            UIColor(BoardImageTone.key(.character, dark: $0.userInterfaceStyle == .dark, opacity: BoardImageStyle.defaultOpacity))
+        } : .clear
+        bar.backgroundColor = color
+        adjustBar.backgroundColor = color
     }
 
     private func updateHeight() {
-        let screen = view.window?.windowScene?.screen.bounds ?? UIScreen.main.bounds
-        let value: CGFloat = screen.width > screen.height ? 200 : 270
+        let value = CGFloat(KeyboardSize.height(landscape: isLandscape, scale: shape.heightScale))
         if let height {
             if height.constant != value { height.constant = value }
         } else {
@@ -101,14 +153,20 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         case .next: "次へ"
         default: "改行"
         }
-        board.show(Layouts.keys(layout, needsGlobe: needsInputModeSwitchKey, isComposing: composer.isComposing, enterLabel: enter),
-                   isShifted: isShifted)
+        board.apply(keys: Layouts.keys(layout, needsGlobe: needsInputModeSwitchKey, isComposing: composer.isComposing, enterLabel: enter),
+                    shape: shape, shiftMode: shift, editTarget: editing, selectedSlot: selectedSlot, imageOpacity: background.keyOpacity)
+        bar.isHidden = editing != nil
+        adjustBar.isHidden = editing == nil
+        if let editing {
+            adjustBar.show(target: editing, canScale: editing == .board || selectedSlot != nil, canUndo: !undoStack.isEmpty,
+                           canReset: resetShape() != shape)
+        }
         let memory = NanoEngine.memory
         func mb(_ bytes: Int) -> String { String(format: "%.0f", Double(bytes) / 1_048_576) }
         let status = engineState.isEmpty
             ? "メモリ \(mb(memory.now))MB（最大 \(mb(memory.peak))、残り \(mb(memory.left))）  変換 \(String(format: "%.0f", Self.engine.milliseconds))ms"
             : engineState
-        bar.show(composer.candidates, selected: composer.selected, status: status)
+        bar.show(composer.choices, selected: composer.chosen, status: status, canAdjust: !composer.isComposing)
     }
 
     // MARK: - 入力
@@ -116,15 +174,21 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private func perform(_ action: KeyAction) {
         switch action {
         case .kana(let c): composer.type(c)
-        case .text(let text): composer.insertDirectly(isShifted ? text.uppercased() : text)
+        case .text(let text): 
+            composer.insertDirectly(shift.isUppercase ? text.uppercased() : text)
+            shift.consumeAfterCharacter()
         case .modifyKana: composer.modifyLast()
-        case .shift: isShifted.toggle()
+        case .shift:
+            let now = ProcessInfo.processInfo.systemUptime
+            shift.tap(isDoubleTap: shift != .off && now - lastShiftTap < 0.35)
+            lastShiftTap = now
+        case .moveCursor(let step): composer.moveCursor(by: step)
         case .delete: composer.delete()
         case .space: composer.space()
         case .enter: composer.enter()
         case .switchLayout(let next):
             layout = next
-            isShifted = false
+            shift = .off
         case .nextKeyboard:
             composer.commit()
             advanceToNextInputMode()
@@ -141,12 +205,107 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         refresh()
     }
 
+    // MARK: - 盤面の調整
+
+    private var shapeKey: String { isLandscape ? "board.landscape" : "board.portrait" }
+
+    private func loadShape() -> BoardShape { BoardShape.decode(UserDefaults.standard.data(forKey: shapeKey)) }
+
+    private func saveShape() { UserDefaults.standard.set(shape.encoded(), forKey: shapeKey) }
+
+    private func connectAdjusting() {
+        bar.onAdjust = { [weak self] in
+            guard let self else { return }
+            self.composer.commit()
+            self.editing = .board
+            self.refresh()
+        }
+        board.onSelect = { [weak self] slot in
+            self?.selectedSlot = slot
+            self?.refresh()
+        }
+        board.onEditBegan = { [weak self] in self?.remember() }
+        board.onEditChanged = { [weak self] next in
+            self?.shape = next
+            self?.refresh()
+        }
+        board.onEditEnded = { [weak self] in self?.saveShape() }
+        adjustBar.onTarget = { [weak self] target in
+            self?.editing = target
+            self?.selectedSlot = nil
+            self?.refresh()
+        }
+        adjustBar.onScale = { [weak self] step in
+            guard let self else { return }
+            var next = self.shape
+            if self.editing == .board {
+                next.setHeightScale(next.heightScale + step * 0.05)
+            } else if let slot = self.selectedSlot {
+                var key = next.adjustment(for: slot)
+                key.scale += step * 0.05
+                next.setAdjustment(key, for: slot)
+            }
+            self.change(to: next)
+        }
+        adjustBar.onReset = { [weak self] in
+            guard let self else { return }
+            self.change(to: self.resetShape())
+        }
+        adjustBar.onUndo = { [weak self] in
+            guard let self, let last = self.undoStack.popLast() else { return }
+            self.apply(last)
+        }
+        adjustBar.onDone = { [weak self] in
+            self?.stopAdjusting()
+            self?.refresh()
+        }
+    }
+
+    /// 「初期化」のあとの形。全体なら変形と高さ、ボタンなら選んだもの (なければすべて) を元に戻す。
+    private func resetShape() -> BoardShape {
+        var next = shape
+        if editing == .board { next.resetBoard() } else if let selectedSlot { next.resetKey(selectedSlot) } else { next.resetAllKeys() }
+        return next
+    }
+
+    private func change(to next: BoardShape) {
+        guard next != shape else { return }
+        remember()
+        apply(next)
+    }
+
+    private func apply(_ next: BoardShape) {
+        shape = next
+        saveShape()
+        updateHeight()
+        refresh()
+    }
+
+    private func remember() {
+        undoStack.append(shape)
+        if undoStack.count > 30 { undoStack.removeFirst() }
+    }
+
+    private func stopAdjusting() {
+        editing = nil
+        selectedSlot = nil
+        undoStack = []
+    }
+
     // MARK: - TextTarget
 
     var textBefore: String { textDocumentProxy.documentContextBeforeInput ?? "" }
 
-    func setMarked(_ text: String) {
-        textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+    func setMarked(_ text: String, caret: Int) {
+        textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: caret, length: 0))
+    }
+
+    func moveCaret(by offset: Int) {
+        // 絵文字の途中で止まらないように、見えている文字を UTF-16 の長さに直す
+        let count = offset < 0
+            ? (textDocumentProxy.documentContextBeforeInput ?? "").suffix(-offset).utf16.count
+            : (textDocumentProxy.documentContextAfterInput ?? "").prefix(offset).utf16.count
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset < 0 ? -max(1, count) : max(1, count))
     }
 
     func insert(_ text: String) { textDocumentProxy.insertText(text) }

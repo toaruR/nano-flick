@@ -29,6 +29,18 @@ int32_t mitsume_ggml_convert_live(GgmlRuntime *runtime, const char *context, con
                                   MitsumeGgmlCandidateList *out);
 void mitsume_ggml_candidate_list_free(MitsumeGgmlCandidateList *list);
 
+// 文節の編集 (Engine/clauses.rs)
+typedef struct NanoClauses NanoClauses;
+NanoClauses *nano_clauses_open(GgmlRuntime *runtime, const char *context, const char *reading, const char *text);
+void nano_clauses_free(NanoClauses *clauses);
+size_t nano_clauses_count(const NanoClauses *clauses);
+size_t nano_clauses_length(const NanoClauses *clauses, size_t index);
+char *nano_clauses_text(const NanoClauses *clauses, size_t index);
+void nano_string_free(char *text);
+int32_t nano_clauses_options(GgmlRuntime *runtime, NanoClauses *clauses, size_t index, uint32_t limit,
+                             MitsumeGgmlCandidateList *out);
+bool nano_clauses_resize(GgmlRuntime *runtime, NanoClauses *clauses, size_t index, int32_t delta);
+
 /// このプロセスのメモリ (バイト)。iOS が拡張機能の上限と比べる値と同じ数え方。
 typedef struct {
     uint64_t now, peak;
