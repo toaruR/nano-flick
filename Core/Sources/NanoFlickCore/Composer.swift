@@ -547,8 +547,7 @@ public final class Composer {
 
     /// 古い読みの結果は捨てる。
     public func receive(_ results: [String], for id: Int) {
-        if loose != nil { dropIfLost() }
-        guard id == requestId, isWaiting, isComposing else { return }
+        guard id == requestId, isWaiting, isComposing, !dropIfLost() else { return }
         accept(results)
     }
 
@@ -560,7 +559,8 @@ public final class Composer {
     // MARK: - 入力欄の変化
 
     /// 送信や別の場所へのタップで、入力欄から未確定が消えていたら忘れる。キーを押したときと、未確定の間は定期的に呼ぶ。
-    /// 欄が変わったと知らせが来たときは isNotified を true にする。知らせは自分の編集では来ないので、空になっていれば待たずに忘れる。
+    /// 文字があった欄が空になったら、通知がなくても待たずに忘れる。
+    /// 文脈が古くても、欄が変わったという通知と文字の消失がそろえば待たない。
     @discardableResult
     public func dropIfLost(isNotified: Bool = false) -> Bool {
         guard isComposing else {
@@ -574,7 +574,7 @@ public final class Composer {
         if hasText { hadText = true }
         if place == .withMarked { (includesMarked, wasPresent) = (true, true) }
         let isGone = hadText && !hasText
-        guard now() - lastEdit > Self.settleTime || isNotified && isGone else { return false }
+        guard now() - lastEdit > Self.settleTime || isGone && (before.isEmpty || isNotified) else { return false }
 
         let isLost = switch place {
         case .withMarked: false
@@ -963,6 +963,8 @@ public final class Composer {
         takeBack()
         target.setMarked(text, caret: shownToCaret.utf16.count)
         lastEdit = now()
+        // 1 文字で送信すると、次に欄を確認するまでにもう空になっていることがある。
+        if !hadText { hadText = target.hasText }
     }
 
     private func select(_ index: Int) {

@@ -10,13 +10,16 @@ final class FakeField: TextTarget {
     var caret = 0
     /// 未確定を文脈に含めない入力欄。
     var hidesMarked = false
+    /// 書き込み直後など、プロキシが空の文脈を返す。
+    var reportsEmpty = false
     /// カーソルのある行だけを返す入力欄。
     var hidesOtherLines = false
     var textBefore: String {
+        if reportsEmpty { return "" }
         let all = hidesMarked ? text : text + String(decoding: marked.utf16.prefix(caret), as: UTF16.self)
         return hidesOtherLines ? String(all.split(separator: "\n", omittingEmptySubsequences: false).last!) : all
     }
-    var hasText: Bool { !(text + marked).isEmpty }
+    var hasText: Bool { !reportsEmpty && !(text + marked + after).isEmpty }
     func setMarked(_ text: String, caret: Int) {
         marked = text
         self.caret = caret
@@ -808,26 +811,37 @@ final class ComposerTests {
     }
 
     /// 打ってすぐ送信し、すぐ次を打っても、送った文は戻らない。
-    @Test(arguments: [false, true]) func keyRightAfterSendingAMarkedTextStartsAnew(isNotified: Bool) {
+    @Test(arguments: [false, true]) func keyRightAfterSendingAMarkedTextStartsAnew(hidesMarked: Bool) {
+        field.hidesMarked = hidesMarked
         let composer = makeComposer()
-        type("にほん", composer)
-        clock += 0.1
-        composer.dropIfLost()
+        composer.type("に")
         field.marked = ""
         clock += 0.05
-        #expect(composer.dropIfLost(isNotified: isNotified) == isNotified)
-        composer.type("に")
-        #expect((field.marked == "に") == isNotified) // 知らせがなければ、文脈が遅れているだけかもしれない
+        composer.type("は")
+        #expect(field.marked == "は" && composer.reading == ["は"])
+    }
+
+    @Test func conversionArrivingRightAfterSendingDoesNotPutTheTextBack() {
+        let composer = makeComposer()
+        type("にほん", composer, answer: false)
+        field.marked = ""
+        field.log = []
+        clock += 0.05
+        composer.receive(["日本"], for: requests.last!.id)
+        #expect(!composer.isComposing)
+        #expect(field.marked == "" && field.text == "" && field.log == ["unmark"])
     }
 
     /// 前の送信の知らせが遅れて届いても、打ち始めた字は消えない。
     @Test func lateNoticeKeepsTheNewComposition() {
         field.hidesMarked = true
+        field.reportsEmpty = true
         let composer = makeComposer()
         composer.type("に")
-        field.marked = "" // hasText がまだ古い
         #expect(!composer.dropIfLost(isNotified: true))
-        #expect(composer.isComposing)
+        field.reportsEmpty = false
+        composer.type("ほ")
+        #expect(composer.reading == Array("にほ"))
     }
 
     @Test func correctedReadingIsCommittedAsItIs() {
