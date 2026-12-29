@@ -301,8 +301,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     var onAction: ((KeyAction) -> Void)?
     /// キーを押した瞬間。音や振動を出す。
     var onPress: (() -> Void)?
-    /// 「変換」を押したまま左右に動かした (右が正)。
-    var onSlide: ((Int) -> Void)?
+    /// 「変換」か「読み」を押したまま左右に動かした (右が正)。
+    var onSlide: ((KeyAction, Int) -> Void)?
     /// ⌫ を滑らせて、消す文字数を選んでいる。
     var onErase: ((Int) -> Void)?
     /// ⌫ を滑らせ終えた。選んだ分を消すなら true、取り消しなら false。
@@ -317,7 +317,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         let key: FlickKey
         let start: CGPoint
         var direction = FlickDirection.center
-        /// 空白キーを滑らせているときの、次に数え始める位置。
+        /// 空白キーか「読み」を滑らせているときの、次に数え始める位置。
         var slide: CGFloat?
         /// ⌫ を滑らせているときの幅の数え方と、選んでいる文字数。
         var erase: (slide: EraseSlide, count: Int)?
@@ -444,8 +444,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             if drag?.touch === touch {
                 continueDrag(to: point)
             } else if let press = presses[touch] {
-                if press.key.action == .space {
-                    slideSpace(press, to: point.x)
+                if press.key.action == .space || press.key.action == .editReading {
+                    slideCursor(press, to: point.x)
                 } else if press.key.action == .delete {
                     slideErase(press, to: point.x)
                 } else if !press.key.flicks.isEmpty {
@@ -510,6 +510,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             if press.erase != nil { onEraseEnded?(true) } else if !press.isRepeating { onAction?(.delete) }
         case .space:
             if press.slide == nil { onAction?(.space) }
+        case .editReading where press.slide != nil:
+            break
         case .kana, .text, .modifyKana, .switchLayout:
             let direction = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
             if let action = press.key.action(for: direction) { onAction?(action) }
@@ -556,7 +558,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     }
 
     /// 少し動かしただけのタップと区別してから、一定の幅ごとに 1 つ進める。
-    private func slideSpace(_ press: Press, to x: CGFloat) {
+    private func slideCursor(_ press: Press, to x: CGFloat) {
         let step: CGFloat = 16
         if press.slide == nil {
             guard abs(x - press.start.x) >= step * 1.25 else { return }
@@ -565,7 +567,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         let steps = Int((x - press.slide!) / step)
         guard steps != 0 else { return }
         press.slide! += CGFloat(steps) * step
-        onSlide?(steps)
+        onSlide?(press.key.action, steps)
     }
 
     /// 指の位置に合わせて、消す文字数を選ぶ。右へ戻すと減り、0 で離せば何も消さない。

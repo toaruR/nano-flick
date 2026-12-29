@@ -90,9 +90,13 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         for part in [background, bar, adjustBar, eraseBar, board, panel, symbols] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0) }
         board.onPress = { [weak self] in self?.giveFeedback() }
-        board.onSlide = { [weak self] steps in
+        board.onSlide = { [weak self] action, steps in
             self?.composer.whenQuiet {
-                self?.composer.moveClause(by: steps)
+                if action == .editReading {
+                    self?.composer.moveReadingCaret(by: steps)
+                } else {
+                    self?.composer.moveClause(by: steps)
+                }
                 self?.refresh()
             }
         }

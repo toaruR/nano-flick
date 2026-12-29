@@ -611,6 +611,30 @@ final class ComposerTests {
         #expect(field.text == "日本")
     }
 
+    @Test func slidingTheReadingKeyMovesTheCaret() {
+        let composer = makeComposer()
+        type("にほ", composer)
+        composer.moveReadingCaret(by: -1)
+        #expect(field.marked == "にほ" && field.caret == 1 && composer.readingCaret == 1 && composer.choices.isEmpty)
+        composer.moveReadingCaret(by: -5)
+        #expect(composer.readingCaret == 0)
+        composer.moveReadingCaret(by: 9)
+        #expect(composer.readingCaret == 2 && field.caret == 2)
+        composer.enter()
+        #expect(field.text == "にほ")
+        // 未確定がなければ、入力欄のカーソルを動かす
+        composer.moveReadingCaret(by: -1)
+        #expect(field.log.last == "move -1" && field.text == "にほ" && !composer.isComposing)
+    }
+
+    @Test func slidingTheReadingKeyLeavesTheClauses() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.space()
+        composer.moveReadingCaret(by: -1)
+        #expect(field.marked == "にほん" && composer.readingCaret == 2 && composer.selected == nil && composer.clause == nil)
+    }
+
     @Test(arguments: [false, true]) func caretAtTheStartOfTheReadingKeepsTheComposition(hidesMarked: Bool) {
         field.hidesMarked = hidesMarked
         let composer = makeComposer()

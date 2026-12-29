@@ -508,6 +508,17 @@ public final class Composer {
         showReading(caret: reading.count)
     }
 
+    /// 「読み」を押したまま左右に動かした。未確定があれば読みの直しに入り、読みの中のカーソルを動かす。なければ入力欄のカーソルを動かす。
+    public func moveReadingCaret(by step: Int) {
+        dropIfLost()
+        guard isComposing else {
+            moveCaret(by: step)
+            return
+        }
+        editReading()
+        placeReadingCaret((readingCaret ?? reading.count) + step)
+    }
+
     public func placeReadingCaret(_ index: Int) {
         guard isComposing, readingCaret != nil else { return }
         showReading(caret: min(reading.count, max(0, index)))
