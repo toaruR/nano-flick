@@ -226,10 +226,14 @@ public final class Composer {
         extendWord(with: text)
     }
 
-    public func modifyLast() {
+    /// 直前のかなに濁点か半濁点を付ける。mark がなければ順送りする。
+    public func modifyLast(_ mark: KanaMark? = nil) {
+        func modified(_ c: Character) -> Character? {
+            if let mark { Kana.adding(mark, to: c) } else { Kana.next(after: c) }
+        }
         dropIfLost()
         guard isComposing else {
-            guard let last = target.textBefore.last, let next = Kana.next(after: last) else { return }
+            guard let last = target.textBefore.last, let next = modified(last) else { return }
             target.deleteBackward()
             target.insert(String(next))
             edited(context: nil)
@@ -237,12 +241,12 @@ public final class Composer {
             return
         }
         if let caret = readingCaret {
-            guard caret > 0, let next = Kana.next(after: reading[caret - 1]) else { return }
+            guard caret > 0, let next = modified(reading[caret - 1]) else { return }
             reading[caret - 1] = next
             showReading(caret: caret)
             return
         }
-        guard selected == nil, clause == nil, let next = Kana.next(after: reading.last!) else { return }
+        guard selected == nil, clause == nil, let next = modified(reading.last!) else { return }
         reading[reading.count - 1] = next
         replaceReading()
     }

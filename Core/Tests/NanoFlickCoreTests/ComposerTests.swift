@@ -346,6 +346,40 @@ final class ComposerTests {
         #expect(field.text == "は")
     }
 
+    @Test func markFlicksAddTheMarkDirectly() throws {
+        let key = try #require(Layouts.keys(.kana, needsGlobe: false, isComposing: false, enterLabel: "改行")
+            .first { $0.action == .modifyKana })
+        #expect(key.action(for: .left) == .markKana(.dakuten))
+        #expect(key.action(for: .right) == .markKana(.handakuten))
+        #expect(key.action(for: .up) == nil)
+        #expect(key.preview(for: .left) + key.preview(for: .right) == "゛゜")
+
+        func add(_ mark: KanaMark, _ text: String) -> String { String(text.map { Kana.adding(mark, to: $0) ?? "×" }) }
+        #expect(add(.dakuten, "うかつっはぱがあやん") == "ゔがづづばば××××")
+        #expect(add(.handakuten, "はばへぱかつ") == "ぱぱぺ×××")
+    }
+
+    @Test func markFlicksChangeTheReadingAndCommittedText() {
+        let composer = makeComposer()
+        type("は", composer)
+        composer.modifyLast(.handakuten)
+        #expect(composer.reading == ["ぱ"])
+        composer.modifyLast(.dakuten)
+        #expect(composer.reading == ["ば"])
+        field.log = []
+        composer.modifyLast(.dakuten) // もう付いている
+        #expect(composer.reading == ["ば"])
+        #expect(field.log.isEmpty)
+
+        let other = makeComposer()
+        field.marked = ""
+        field.text = "つ"
+        other.modifyLast(.handakuten) // 付かない字は変えない
+        #expect(field.text == "つ")
+        other.modifyLast(.dakuten)
+        #expect(field.text == "づ")
+    }
+
     @Test func symbolsJoinTheReadingOnlyWhileComposing() {
         let composer = makeComposer()
         type("。", composer)

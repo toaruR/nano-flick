@@ -496,7 +496,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             break
         case .space:
             if press.slide == nil { onAction?(.space) }
-        case .kana, .text:
+        case .kana, .text, .modifyKana:
             let direction = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
             if let action = press.key.action(for: direction) { onAction?(action) }
         default:

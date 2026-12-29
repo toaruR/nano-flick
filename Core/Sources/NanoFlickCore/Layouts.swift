@@ -13,6 +13,8 @@ public enum KeyAction: Sendable, Equatable {
     case text(String)
     /// 直前のかなを濁点、半濁点、小書きに順送りする。
     case modifyKana
+    /// 直前のかなに濁点か半濁点を付ける。
+    case markKana(KanaMark)
     /// 未確定を変換前のかなに戻して、途中を直す。
     case editReading
     case shift
@@ -75,6 +77,7 @@ public struct FlickKey: Sendable, Equatable {
         switch action(for: direction) {
         case .kana(let c): String(c)
         case .text(let s): s
+        case .markKana(let mark): String(mark.rawValue)
         case .none: ""
         default: label
         }
@@ -165,7 +168,8 @@ public enum Layouts {
             let slot = "key\(index)", column = Double(1 + index % 3), row = index / 3
             guard !characters.isEmpty else {
                 keys.append(id == .kana
-                    ? FlickKey(slot, column, row, "小゛゜", .modifyKana, name: "濁点、半濁点、小文字")
+                    ? FlickKey(slot, column, row, "小゛゜", .modifyKana,
+                               flicks: [.left: .markKana(.dakuten), .right: .markKana(.handakuten)], name: "濁点、半濁点、小文字")
                     : FlickKey(slot, column, row, "a/A", .shift, name: "大文字"))
                 continue
             }

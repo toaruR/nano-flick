@@ -326,6 +326,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         case .kana(let c): composer.type(c)
         case .text(let text):  composer.insertDirectly(letterCase.apply(to: text))
         case .modifyKana: composer.modifyLast()
+        case .markKana(let mark): composer.modifyLast(mark)
         case .editReading: composer.editReading()
         case .shift: letterCase.press(at: ProcessInfo.processInfo.systemUptime)
         case .moveCursor(let step): composer.moveCursor(by: step)

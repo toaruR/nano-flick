@@ -2,6 +2,10 @@
 
 import Foundation
 
+public enum KanaMark: Character, Sendable {
+    case dakuten = "゛", handakuten = "゜"
+}
+
 public enum Kana {
     private static let cycles = [
         "あぁ", "いぃ", "うぅゔ", "えぇ", "おぉ", "かが", "きぎ", "くぐ", "けげ", "こご",
@@ -15,6 +19,14 @@ public enum Kana {
             if let i = cycle.firstIndex(of: c) { return cycle[(i + 1) % cycle.count] }
         }
         return nil
+    }
+
+    /// 濁点か半濁点を付けた字。付かない字と、もう付いている字は nil。
+    public static func adding(_ mark: KanaMark, to c: Character) -> Character? {
+        let marked = mark == .dakuten ? "ゔがぎぐげござじずぜぞだぢづでどばびぶべぼ" : "ぱぴぷぺぽ"
+        guard let cycle = cycles.first(where: { $0.contains(c) }),
+              let result = cycle.first(where: { marked.contains($0) }), result != c else { return nil }
+        return result
     }
 
     /// その字を打つのに押すキーと、「小゛゜」を押す回数。
