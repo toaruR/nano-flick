@@ -16,6 +16,13 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         memory.onChange = { UserDefaults.standard.set($0, forKey: KeyboardViewController.memoryKey) }
         return memory
     }()
+    private static let linksKey = "links"
+    /// 続けて確定したもののつながり。続きの予測に使う。
+    private static let links: PhraseLinks = {
+        let links = PhraseLinks()
+        links.onChange = { UserDefaults.standard.set($0, forKey: KeyboardViewController.linksKey) }
+        return links
+    }()
     private static let barHeight = CGFloat(KeyboardSize.bar)
 
     private let board = BoardView()
@@ -57,7 +64,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             }
         },
         wait: { Self.engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
-    ), editor: Self.engine, lookup: Self.lookup, memory: Self.memory)
+    ), editor: Self.engine, lookup: Self.lookup, memory: Self.memory, links: Self.links)
 
     // MARK: - 画面
 
@@ -142,8 +149,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         composer.enterField()
         // 別のアプリで動いているキーボードが覚えた分も使う
         Self.memory.load(UserDefaults.standard.data(forKey: Self.memoryKey))
+        Self.links.load(UserDefaults.standard.data(forKey: Self.linksKey))
         settings = KeyboardSettings.load()
         if hasFullAccess { receiveFromApp() }
+        composer.predictsNext = settings.predictsNext
         if engineState != Self.preparing { showBackground() }
         updateHeight()
         refresh()
@@ -206,7 +215,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             settings = next
             next.save()
         }
-        if clipboard.data(forPasteboardType: KeyboardSettings.forgetType) != nil { Self.memory.clear() }
+        if clipboard.data(forPasteboardType: KeyboardSettings.forgetType) != nil {
+            Self.memory.clear()
+            Self.links.clear()
+        }
         clipboard.items = [] // 同じものを読み直さない
     }
 
@@ -286,7 +298,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         let status = !engineState.isEmpty ? engineState : !settings.showsStatus ? ""
             : "メモリ \(mb(memory.now))MB（最大 \(mb(memory.peak))、残り \(mb(memory.left))）  変換 \(String(format: "%.0f", Self.engine.milliseconds))ms"
         let titles = composer.choices
-        if titles.isEmpty { isExpanded = false }
+        // 続きの予測は帯にだけ出す
+        if titles.isEmpty || composer.isPredictingNext { isExpanded = false }
         // 選択も候補も同じなら、めくったページのままにする
         let isNew = titles != candidates.titles
         candidates.pages.update(total: titles.count, selected: isNew || composer.chosen != candidates.selected ? composer.chosen : nil,
@@ -297,7 +310,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     private func showCandidates(status: String = "") {
-        bar.show(candidates, reading: composer.readingCaret.map { (String(composer.reading), $0) }, meaning: composer.meaning, status: status, slot: slots.current, canAdjust: !composer.isComposing, isExpanded: isExpanded)
+        bar.show(candidates, reading: composer.readingCaret.map { (String(composer.reading), $0) }, meaning: composer.meaning, status: status, slot: slots.current, canAdjust: !composer.isComposing, isPredictingNext: composer.isPredictingNext, isExpanded: isExpanded)
         panel.isHidden = !isExpanded
         let isCovered = isExpanded || symbolKind != nil
         board.isHidden = isCovered

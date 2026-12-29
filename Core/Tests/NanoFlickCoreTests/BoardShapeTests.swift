@@ -280,7 +280,7 @@ struct BoardShapeTests {
     @Test("設定は、項目が足りなくても読める")
     func settings() throws {
         let old = try JSONDecoder().decode(KeyboardSettings.self, from: Data(#"{"haptics":true}"#.utf8))
-        #expect(old.haptics && old.clicks && !old.showsStatus)
+        #expect(old.haptics && old.clicks && !old.showsStatus && old.predictsNext)
         #expect(try JSONDecoder().decode(KeyboardSettings.self, from: old.data) == old)
     }
 }

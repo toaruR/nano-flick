@@ -96,9 +96,15 @@ public final class Composer {
     public private(set) var readingCaret: Int?
     public var onUpdate: (() -> Void)?
     public var isComposing: Bool { !reading.isEmpty }
+    /// 直前の確定の続きを、候補の帯に出している。
+    public var isPredictingNext: Bool { !isComposing && completions.isEmpty && !continuations.isEmpty }
+    /// 続きの予測をする。false の間は、つながりを覚えもしない。
+    public var predictsNext = true {
+        didSet { if !predictsNext { breakChain() } }
+    }
 
     /// 候補の帯に出すもの。文節を直している間は、その文節の候補。
-    public var choices: [String] { !isComposing ? completions : readingCaret != nil ? [] : clause == nil ? candidates : clauseOptions }
+    public var choices: [String] { !isComposing ? (completions.isEmpty ? continuations.map(\.text) : completions) : readingCaret != nil ? [] : clause == nil ? candidates : clauseOptions }
     public var chosen: Int? {
         guard let clause else { return selected }
         return clauseOptions.firstIndex(of: clauses[clause].text)
@@ -116,6 +122,14 @@ public final class Composer {
     private let editor: ClauseEditing?
     private let lookup: LookupDictionary?
     private let memory: ConversionMemory?
+    /// 続けて確定したもののつながり。なければ、続きの予測をしない。
+    private let links: PhraseLinks?
+    /// 何も打っていないときに出す、直前の確定の続き。
+    private var continuations: [Phrase] = []
+    /// 続けて確定した分。つながりが切れたら空にする。
+    private var trail: [Piece] = []
+    /// `trail` が欄にあると確かめたときの、カーソルより前の文。変わったらカーソルが動いている。
+    private var trailContext: String?
     /// 前に選んだ表記を先頭に出さなかった場合の、最初の候補。
     private var plain = ""
     /// 候補のうち、変換エンジンが返した数。
@@ -157,7 +171,7 @@ public final class Composer {
     private var cannotRelease = false
 
     public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil, lookup: LookupDictionary? = nil,
-                memory: ConversionMemory? = nil, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
+                memory: ConversionMemory? = nil, links: PhraseLinks? = nil, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
                 after: @escaping (Double, @escaping @MainActor () -> Void) -> Void = { delay, work in
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
                 }) {
@@ -166,6 +180,7 @@ public final class Composer {
         self.editor = editor
         self.lookup = lookup
         self.memory = memory
+        self.links = links
         self.now = now
         self.after = after
     }
@@ -203,6 +218,7 @@ public final class Composer {
             extendWord(with: text)
             target.insert(text)
             edited(context: nil)
+            extendTrail(with: text)
             return
         }
         // 確定と文字を別々に入れると、iOS では順番が入れ替わることがある
@@ -217,6 +233,7 @@ public final class Composer {
             target.deleteBackward()
             target.insert(String(next))
             edited(context: nil)
+            breakChain()
             return
         }
         if let caret = readingCaret {
@@ -236,6 +253,7 @@ public final class Composer {
             setWord(String(word.dropLast()))
             target.deleteBackward()
             edited(context: nil)
+            shrinkTrail()
             return
         }
         if let caret = readingCaret, reading.count > 1 {
@@ -310,9 +328,13 @@ public final class Composer {
         let head = joined(...clause), rest = clauses[(clause + 1)...].map(\.text).joined()
         let left = Array(reading.dropFirst(clauses[...clause].reduce(0) { $0 + $1.length }))
         let before = context + head
+        let kana = String(reading.dropLast(left.count))
         learnClauses(through: clause)
+        let id = link(kana, as: head)
+        if let id, let memory { links?.resolve(id, phrases: memory.phrases(kana, as: head, clauses: Array(clauses[...clause]))) }
         reset()
         target.insert(head)
+        addToTrail(head, id: id)
         base = before
         context = Self.usable(before)
         reading = left
@@ -330,6 +352,10 @@ public final class Composer {
             return
         }
         guard isComposing else {
+            if completions.isEmpty {
+                if continuations.indices.contains(index) { insert(continuations[index]) }
+                return
+            }
             guard completions.indices.contains(index) else { return }
             // 打った分はもう入っているので、続きだけを足す
             target.insert(String(completions[index].dropFirst(word.count)))
@@ -435,6 +461,7 @@ public final class Composer {
         setWord("")
         target.moveCaret(by: step)
         edited(context: nil)
+        breakChain()
     }
 
     private func openClauses() -> Bool {
@@ -526,7 +553,10 @@ public final class Composer {
     /// 欄が変わったと知らせが来たときは isNotified を true にする。知らせは自分の編集では来ないので、空になっていれば待たずに忘れる。
     @discardableResult
     public func dropIfLost(isNotified: Bool = false) -> Bool {
-        guard isComposing else { return false }
+        guard isComposing else {
+            checkTrail(isNotified: isNotified)
+            return false
+        }
         if loose != nil { return dropIfMoved() }
         let before = target.textBefore, hasText = target.hasText
         let place = place(of: before)
@@ -647,8 +677,13 @@ public final class Composer {
     public func abandon() {
         committedContext = nil
         setWord("")
-        guard isComposing else { return }
+        guard isComposing else {
+            breakChain()
+            return
+        }
+        // 確定せずに送信した文も、直前の確定とのつながりは覚える
         learn()
+        breakChain()
         let wasLoose = loose != nil
         removePad()
         reset()
@@ -660,6 +695,7 @@ public final class Composer {
     /// 入力欄に入った。前の欄の未確定も、欄に残っているかもしれない未確定も持ち込まない。
     public func enterField() {
         if isComposing { abandon() } else { target.unmark() }
+        breakChain()
         setWord("")
         committedContext = nil
         cannotRelease = false
@@ -668,43 +704,60 @@ public final class Composer {
     // MARK: - 前に選んだ表記
 
     /// 自分で選んだ表記を覚える。選ばずに確定した変換は、文脈で変わるので、予測のためにだけ覚える。
-    private func learn() {
-        guard let memory, !isStaleChoice else { return }
+    /// つながりを覚えたら、その番号を返す。読みと表記の組が決まらないものは、つながりを切る。
+    @discardableResult
+    private func learn() -> Int? {
+        guard let memory, !isStaleChoice else {
+            breakChain()
+            return nil
+        }
         let kana = String(reading)
         if !clauses.isEmpty {
             let text = clauses.map(\.text).joined()
             if text != plain { memory.learn(kana, as: text, insteadOf: plain, isSentence: clauses.count > 1) }
             memory.use(kana, as: text, clauses: clauses)
             learnClauses(through: clauses.count - 1)
-            return
+            let id = link(kana, as: text)
+            if let id { links?.resolve(id, phrases: memory.phrases(kana, as: text, clauses: clauses)) }
+            return id
         }
         guard let selected else {
             // 読みを直してかなのまま確定した語も、使った語に数える
-            if readingCaret != nil { use(kana, as: kana) }
-            else if !isWaiting, let first = candidates.first, first == shown { use(kana, as: first) }
-            return
+            if readingCaret != nil { return use(kana, as: kana) }
+            if !isWaiting, let first = candidates.first, first == shown { return use(kana, as: first) }
+            breakChain()
+            return nil
         }
         if selected > 0, selected <= predictions.count {
-            memory.use(predictions[selected - 1].entry)
-            return
+            let prediction = predictions[selected - 1]
+            memory.use(prediction.entry)
+            return use(prediction.reading, as: prediction.text, isRemembered: false)
         }
         let text = candidates[selected]
         // 英訳や絵文字などの添えものは、次も先頭に出ると邪魔になる
-        guard selected < converted || text == kana || text == Kana.katakana(kana) else { return }
+        guard selected < converted || text == kana || text == Kana.katakana(kana) else { return use(kana, as: text, isRemembered: false) }
         if selected > 0 || memory.text(for: kana) == text { memory.learn(kana, as: text, insteadOf: plain) }
-        use(kana, as: text)
+        return use(kana, as: text)
     }
 
-    /// 文節に分けて、予測のために覚える。
-    private func use(_ kana: String, as text: String) {
-        guard let memory else { return }
-        guard let editor, kana.count <= ConversionMemory.maxReading else {
-            memory.use(kana, as: text, clauses: [])
-            return
+    /// 文節に分けて、予測とつながりのために覚える。`isRemembered` が false なら、つながりだけを覚える。
+    @discardableResult
+    private func use(_ kana: String, as text: String, isRemembered: Bool = true) -> Int? {
+        guard let memory else { return nil }
+        let id = link(kana, as: text), isShort = kana.count <= ConversionMemory.maxReading
+        let finish: @MainActor @Sendable ([Clause]) -> Void = { [weak self, links] clauses in
+            // 長いものは、文節のつながりだけを覚える
+            if isRemembered { memory.use(kana, as: text, clauses: isShort ? clauses : []) }
+            guard let id, let links else { return }
+            links.resolve(id, phrases: memory.phrases(kana, as: text, clauses: clauses))
+            self?.phrasesArrived()
         }
-        editor.splitClauses(ConversionRequest(id: requestId, context: context, reading: kana), shown: text) {
-            memory.use(kana, as: text, clauses: $0)
+        if let editor, id != nil || isRemembered && isShort {
+            editor.splitClauses(ConversionRequest(id: requestId, context: context, reading: kana), shown: text, completion: finish)
+        } else {
+            finish([])
         }
+        return id
     }
 
     private func learnClauses(through last: Int) {
@@ -716,6 +769,113 @@ public final class Composer {
                 memory?.use(kana, as: text, clauses: [Clause(length: kana.count, text: text)])
             }
         }
+    }
+
+    // MARK: - 続きの予測
+
+    /// 続けて入力した文字。
+    private struct Piece {
+        var text: String
+        /// つながりの番号。句読点や改行だけなら nil。
+        let id: Int?
+        /// ⌫ で一部を消した。残りは、覚えたものとは別の文字になっている。
+        var isPartial = false
+    }
+
+    /// これより前に確定した分は、⌫ で戻っても続きを出さない。
+    private static let trailLimit = 40
+
+    private func link(_ kana: String, as text: String) -> Int? {
+        // 消し残しの後ろに打ったものは、前の確定の続きとはいえない
+        if trail.contains(where: \.isPartial) { breakChain() }
+        return predictsNext ? links?.commit(kana, as: text) : nil
+    }
+
+    private func addToTrail(_ text: String, id: Int?) {
+        guard links != nil, predictsNext, !text.isEmpty else { return }
+        trail.append(Piece(text: text, id: id))
+        if trail.count > Self.trailLimit { trail.removeFirst() }
+        trailContext = nil
+        updateContinuations()
+    }
+
+    /// 未確定にせずに入れた文字。句読点、空白、改行のほかは、つながりを切る。
+    private func extendTrail(with text: String) {
+        guard !trail.isEmpty, !text.isEmpty else { return }
+        if text.allSatisfy({ ConversionMemory.marks.contains($0) || $0.isWhitespace }) { addToTrail(text, id: nil) } else { breakChain() }
+    }
+
+    /// ⌫ で 1 字消した。確定した文字に手が付いたら、覚えたつながりを取り消す。すべて消えたら、その前の確定の続きを出す。
+    private func shrinkTrail() {
+        guard var last = trail.popLast() else { return }
+        last.text.removeLast()
+        if let id = last.id, !last.isPartial {
+            guard links?.undo(id) == true else {
+                breakChain()
+                return
+            }
+            last.isPartial = true
+        }
+        if !last.text.isEmpty { trail.append(last) }
+        trailContext = nil
+        if trail.isEmpty { breakChain() } else { updateContinuations() }
+    }
+
+    private func breakChain() {
+        links?.breakChain()
+        trail = []
+        trailContext = nil
+        continuations = []
+    }
+
+    private func updateContinuations() {
+        continuations = trail.isEmpty || trail.contains(where: \.isPartial) ? [] : links?.continuations ?? []
+    }
+
+    /// 直前の確定を文節に分け終えた。
+    private func phrasesArrived() {
+        let old = continuations
+        updateContinuations()
+        if !isComposing, continuations != old { onUpdate?() }
+    }
+
+    /// 未確定がない間に、送信で欄が空になったか、カーソルが動いていたら、つながりを切る。
+    private func checkTrail(isNotified: Bool) {
+        guard !trail.isEmpty else { return }
+        let isSettled = now() - lastEdit > Self.settleTime
+        if !target.hasText {
+            // 知らせは自分の編集では来ないので、空なら待たない
+            if isSettled || isNotified { loseTrail() }
+            return
+        }
+        guard isSettled else { return }
+        let before = target.textBefore
+        if let trailContext {
+            if before != trailContext { loseTrail() }
+            return
+        }
+        func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let seen = trim(before), wanted = trim(trail.map(\.text).joined())
+        // 改行の後ろでは、前の行を返さない欄がある。何も返さない欄もある。どちらも、動いたとは決められない
+        if seen.isEmpty { return }
+        if seen.hasSuffix(wanted) || wanted.hasSuffix(seen) { trailContext = before } else { loseTrail() }
+    }
+
+    private func loseTrail() {
+        let wasShown = !continuations.isEmpty
+        breakChain()
+        if wasShown { onUpdate?() }
+    }
+
+    /// 出した続きを選んだ。
+    private func insert(_ next: Phrase) {
+        let before = currentText()
+        // 文節に分けるときの手がかり
+        context = Self.usable(before)
+        target.insert(next.text)
+        edited(context: before + next.text)
+        addToTrail(next.text, id: use(next.reading, as: next.text))
+        onUpdate?()
     }
 
     /// 前に選んだ表記を、変換の結果の先頭に加える。
@@ -823,13 +983,17 @@ public final class Composer {
     /// 確定した語の後ろに同じ語が未確定で残ることがある。
     private func finish(with suffix: String) {
         settle(showing: false)
-        learn()
-        let text = shown + suffix, before = context + text
+        let id = learn(), body = shown
+        let text = body + suffix, before = context + text
         // 同じ文字でも入れ直す。そのままだと、下線の表示が残る
         takeBack()
         reset()
         target.insert(text)
         edited(context: before)
+        if id != nil {
+            addToTrail(body, id: id)
+            extendTrail(with: suffix)
+        }
         onUpdate?()
     }
 

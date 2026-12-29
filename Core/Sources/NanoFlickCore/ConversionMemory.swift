@@ -23,6 +23,8 @@ public final class ConversionMemory {
     struct Prediction: Equatable {
         /// 今の未確定の全体と置き換える文字。
         let text: String
+        /// `text` の全体の読み。
+        let reading: String
         let entry: Entry
     }
 
@@ -66,12 +68,7 @@ public final class ConversionMemory {
     /// `clauses` は同じ読みをエンジンが分けたもの。分けられなければ空。
     func use(_ reading: String, as text: String, clauses: [Clause]) {
         guard !text.isEmpty else { return }
-        var rest = Substring(reading), parts: [Part] = []
-        for clause in clauses {
-            let kana = String(rest.prefix(clause.length))
-            rest = rest.dropFirst(clause.length)
-            parts.append((kana, keepingKana(clause.text, reading: kana)))
-        }
+        let parts = parts(of: reading, clauses)
         let phrases = Self.phrases(parts)
         // 別の候補を選んだときは、分けた表記が確定したものと違う。文節の数だけを使う
         if parts.count > 1, parts.map(\.text).joined() == text {
@@ -83,6 +80,21 @@ public final class ConversionMemory {
         save()
     }
 
+    /// 確定した文字を、予測に使う文節に分ける。確定した表記がエンジンの分けたものと違えば空。
+    public func phrases(_ reading: String, as text: String, clauses: [Clause]) -> [Phrase] {
+        let parts = parts(of: reading, clauses)
+        return parts.map(\.text).joined() == text ? Self.phrases(parts) : []
+    }
+
+    private func parts(of reading: String, _ clauses: [Clause]) -> [Phrase] {
+        var rest = Substring(reading)
+        return clauses.map { clause in
+            let kana = String(rest.prefix(clause.length))
+            rest = rest.dropFirst(clause.length)
+            return Phrase(reading: kana, text: keepingKana(clause.text, reading: kana))
+        }
+    }
+
     /// また使った語を、いちばん新しいものにする。
     func use(_ entry: Entry) {
         entries.removeAll { $0.reading == entry.reading && $0.text == entry.text }
@@ -90,17 +102,17 @@ public final class ConversionMemory {
         save()
     }
 
-    private typealias Part = (reading: String, text: String)
-
     private static let particles: Set = ["は", "が", "を", "に", "へ", "と", "で", "も", "の", "や", "から", "まで", "より"]
 
     /// エンジンは「学習|文字列|を|使い|ます」のように、文節より細かく分ける。
-    /// 助詞や語尾は前の語に付け、間に助詞のない漢字の語は 1 つにまとめる (「学習文字列を|使います」)。
-    private static func phrases(_ parts: [Part]) -> [Part] {
-        var phrases: [Part] = [], last = ""
+    /// 助詞や語尾は前の語に付け、間に助詞のない漢字の語は 1 つにまとめる (「学習文字列を|使います」)。文の終わりでは必ず分ける。
+    private static func phrases(_ parts: [Phrase]) -> [Phrase] {
+        var phrases: [Phrase] = [], last = ""
         for part in parts {
-            let isTail = isHiragana(part.text), isParticle = particles.contains(part.text) || part.text.allSatisfy(marks.contains)
-            if phrases.isEmpty || !isParticle && (particles.contains(last) || !isTail && isHiragana(last)) {
+            let isTail = isHiragana(part.text), isMark = part.text.allSatisfy(marks.contains)
+            let isParticle = particles.contains(part.text) || isMark
+            let isNewSentence = !isMark && last.last.map(sentenceEnds.contains) == true
+            if phrases.isEmpty || isNewSentence || !isParticle && (particles.contains(last) || !isTail && isHiragana(last)) {
                 phrases.append(part)
             } else {
                 phrases[phrases.count - 1].reading += part.reading
@@ -111,11 +123,12 @@ public final class ConversionMemory {
         return phrases
     }
 
-    private static func isHiragana(_ text: String) -> Bool {
+    static func isHiragana(_ text: String) -> Bool {
         text.allSatisfy { ("ぁ"..."ゖ").contains($0) || $0 == "ー" || marks.contains($0) }
     }
 
-    private static let marks = Set("、。！？…")
+    static let marks = Set("、。！？…")
+    static let sentenceEnds = Set("。！？")
 
     private func add(_ reading: String, _ text: String, isSentence: Bool?) {
         if let i = entries.lastIndex(where: { $0.reading == reading && $0.text == text }) {
@@ -152,13 +165,13 @@ public final class ConversionMemory {
     /// 打ちかけの読みで始まるものを、語、文の順に、それぞれ新しい順で返す。`converted` は今の読みの変換。
     /// 全体のほかに、助詞などの後ろも打ちかけとみなす (「これはがくしゅ」→「これは学習文字列」)。
     func predictions(for reading: String, converted: String) -> [Prediction] {
-        var found = matches(reading).map { Prediction(text: $0.text, entry: $0) }
+        var found = matches(reading).map { Prediction(text: $0.text, reading: $0.reading, entry: $0) }
         for i in reading.indices.reversed() where Self.boundaries.contains(reading[i]) {
             let mark = String(reading[i])
             guard Self.onlyRange(of: mark, in: reading) != nil, let place = Self.onlyRange(of: mark, in: converted) else { continue }
             let rest = matches(String(reading[reading.index(after: i)...]))
             guard !rest.isEmpty else { continue }
-            found += rest.map { Prediction(text: converted[..<place.upperBound] + $0.text, entry: $0) }
+            found += rest.map { Prediction(text: converted[..<place.upperBound] + $0.text, reading: reading[...i] + $0.reading, entry: $0) }
             break
         }
         var seen = Set<String>()

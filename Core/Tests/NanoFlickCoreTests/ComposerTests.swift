@@ -10,7 +10,12 @@ final class FakeField: TextTarget {
     var caret = 0
     /// 未確定を文脈に含めない入力欄。
     var hidesMarked = false
-    var textBefore: String { hidesMarked ? text : text + String(decoding: marked.utf16.prefix(caret), as: UTF16.self) }
+    /// カーソルのある行だけを返す入力欄。
+    var hidesOtherLines = false
+    var textBefore: String {
+        let all = hidesMarked ? text : text + String(decoding: marked.utf16.prefix(caret), as: UTF16.self)
+        return hidesOtherLines ? String(all.split(separator: "\n", omittingEmptySubsequences: false).last!) : all
+    }
     var hasText: Bool { !(text + marked).isEmpty }
     func setMarked(_ text: String, caret: Int) {
         marked = text
@@ -59,9 +64,16 @@ final class FakeEditor: ClauseEditing {
     func closeClauses() { isOpen = false }
     /// 語にするか、`split` で決めた文節にする。
     var split: [String: [Clause]] = [:]
+    /// 分けた結果を、`arrive` を呼ぶまで届けない。
+    var isSlow = false
+    private var late: [@MainActor () -> Void] = []
+    @MainActor func arrive() {
+        for work in late { work() }
+        late = []
+    }
     func splitClauses(_ request: ConversionRequest, shown: String, completion: @escaping @MainActor @Sendable ([Clause]) -> Void) {
         let result = split[request.reading] ?? [Clause(length: request.reading.count, text: shown)]
-        MainActor.assumeIsolated { completion(result) }
+        MainActor.assumeIsolated { if isSlow { late.append { completion(result) } } else { completion(result) } }
     }
 }
 
@@ -70,6 +82,7 @@ final class ComposerTests {
     private let editor = FakeEditor()
     private var lookup: LookupDictionary?
     private var memory = ConversionMemory()
+    private var links: PhraseLinks?
     private var field = FakeField()
     private var requests: [ConversionRequest] = []
     private var clock = 0.0
@@ -84,7 +97,7 @@ final class ComposerTests {
         Composer(target: field,
                  converter: .init(start: { [unowned self] in requests.append($0) },
                                   wait: { [unowned self] in isReady ? convert($0.reading) : nil }),
-                 editor: isReady ? editor : nil, lookup: lookup, memory: memory,
+                 editor: isReady ? editor : nil, lookup: lookup, memory: memory, links: links,
                  now: { [unowned self] in clock }, after: { [unowned self] in waiting.append($1) })
     }
     /// 少しあとで行うこと。
@@ -968,6 +981,321 @@ final class ComposerTests {
         field.text = "前の行\n" + String(repeating: "あ", count: 50) + "です"
         composer.type("に")
         #expect(requests.last?.context == String(repeating: "あ", count: 38) + "です")
+    }
+
+    // MARK: - 続きの予測
+
+    private func say(_ reading: String, _ composer: Composer) {
+        type(reading, composer)
+        composer.enter()
+    }
+
+    /// 新しい欄で打ち始める。
+    private func start(_ composer: Composer) {
+        field.text = ""
+        clock += 1
+        composer.enterField()
+    }
+
+    /// 「日本」の続きに「学校」を覚えた状態。
+    private func makeLinked() -> Composer {
+        links = PhraseLinks()
+        let composer = makeComposer()
+        say("にほん", composer)
+        say("がっこう", composer)
+        start(composer)
+        #expect(composer.choices.isEmpty)
+        return composer
+    }
+
+    @Test func whatFollowedIsOfferedAndTapped() {
+        let composer = makeLinked()
+        say("がっこう", composer)
+        say("わたし", composer)
+        start(composer)
+        say("にほん", composer)
+        #expect(composer.choices == ["学校"] && composer.chosen == nil)
+        type("わ", composer)
+        #expect(!composer.choices.contains("学校")) // 打っている間は変換の候補
+        composer.delete()
+        #expect(composer.choices == ["学校"])
+        let before = field.log.count
+        composer.choose(0)
+        #expect(field.text == "日本学校" && field.log[before...] == ["insert 学校"])
+        #expect(composer.choices == ["私"]) // 続きの続き
+        composer.choose(0)
+        composer.choose(0)
+        #expect(field.text == "日本学校私" && composer.choices.isEmpty)
+    }
+
+    @Test func spaceAndEnterDoNotTakeTheOffer() {
+        let composer = makeLinked()
+        say("にほん", composer)
+        composer.space()
+        composer.enter()
+        #expect(field.text == "日本 \n")
+    }
+
+    @Test(arguments: [false, true]) func marksAndNewLinesKeepTheChain(hidesOtherLines: Bool) {
+        field.hidesOtherLines = hidesOtherLines
+        let composer = makeLinked()
+        say("にほん", composer)
+        composer.type("。")
+        composer.enter()
+        composer.enter()
+        #expect(composer.choices == ["学校"])
+        clock += 1
+        composer.dropIfLost(isNotified: true)
+        #expect(composer.choices == ["学校"])
+        say("わたし", composer)
+        #expect(links!.links.contains { $0.before == "日本" && $0.text == "私" })
+        clock += 1
+        composer.dropIfLost()
+        #expect(field.text == "日本。\n\n私")
+        type("が", composer)
+        composer.enter()
+        #expect(links!.links.contains { $0.before == "私" })
+    }
+
+    @Test func otherKeysBreakTheChain() {
+        let composer = makeLinked()
+        for key in ["a", "1", "😀"] {
+            say("にほん", composer)
+            #expect(composer.choices == ["学校"])
+            composer.insertDirectly(key)
+            #expect(composer.choices.isEmpty)
+            composer.insertDirectly(" ")
+            #expect(composer.choices.isEmpty)
+        }
+        say("にほん", composer)
+        composer.moveCursor(by: -1)
+        #expect(composer.choices.isEmpty)
+        say("にほん", composer)
+        composer.modifyLast() // かなではないので変わらない
+        #expect(composer.choices == ["学校"])
+        say("にほん", composer)
+        type("か", composer)
+        composer.insertDirectly("a") // 確定と同時に入れた文字
+        #expect(composer.choices.isEmpty)
+        #expect(links!.links.count(where: { $0.text == "<か>" }) == 2)
+    }
+
+    @Test func sendingBreaksTheChainAtOnce() {
+        let composer = makeLinked()
+        var updates = 0
+        composer.onUpdate = { updates += 1 }
+        say("にほん", composer)
+        updates = 0
+        field.text = ""
+        composer.dropIfLost()
+        #expect(composer.choices == ["学校"]) // 知らせがなければ、古い文脈かもしれない
+        composer.dropIfLost(isNotified: true)
+        #expect(composer.choices.isEmpty && updates == 1)
+        let before = links!.links
+        say("わたし", composer)
+        #expect(links!.links == before)
+        // 知らせが来なくても、しばらくすれば気づく
+        field.text = ""
+        say("にほん", composer)
+        field.text = ""
+        clock += 1
+        composer.dropIfLost()
+        #expect(composer.choices.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func textSentWithoutEnterIsLinkedToWhatCameBefore(isReleased: Bool) {
+        links = PhraseLinks()
+        let composer = makeComposer()
+        say("にほん", composer)
+        type("がっこう", composer)
+        if isReleased {
+            clock += 1
+            composer.releaseMark()
+            runNext()
+        }
+        clock += 1
+        composer.dropIfLost()
+        (field.text, field.marked) = ("", "")
+        composer.dropIfLost(isNotified: true)
+        #expect(!composer.isComposing && composer.choices.isEmpty)
+        #expect(links!.links.map(\.before) == ["日本", "日本"] && links!.links.map(\.text) == ["学校", "学校"]) // 文と文節
+        let before = links!.links
+        say("わたし", composer)
+        #expect(links!.links == before)
+    }
+
+    @Test func movingTheCaretBreaksTheChain() {
+        let composer = makeLinked()
+        field.text = "前の文"
+        clock += 1
+        say("にほん", composer)
+        clock += 1
+        composer.dropIfLost()
+        #expect(composer.choices == ["学校"])
+        field.tap(2)
+        composer.dropIfLost(isNotified: true)
+        #expect(composer.choices.isEmpty)
+        // 確かめる前に動いていても気づく
+        field.tap(5)
+        say("にほん", composer)
+        field.tap(1)
+        clock += 1
+        composer.choose(0)
+        #expect(field.text == "前" && composer.choices.isEmpty)
+    }
+
+    @Test func turnedOffNothingIsOfferedOrLearned() {
+        let composer = makeLinked()
+        say("にほん", composer)
+        #expect(composer.isPredictingNext)
+        composer.predictsNext = false
+        #expect(composer.choices.isEmpty && !composer.isPredictingNext)
+        let before = links!.links
+        say("にほん", composer)
+        say("わたし", composer)
+        type("にほんご", composer)
+        composer.moveCursor(by: 1)
+        composer.enter() // 文節までの確定
+        composer.commit()
+        #expect(links!.links == before && composer.choices.isEmpty)
+        #expect(memory.text(for: "にほん") == nil && !memory.isEmpty) // ほかの学習は続ける
+        start(composer)
+        composer.predictsNext = true
+        say("にほん", composer)
+        #expect(composer.choices == ["学校"])
+        type("わ", composer)
+        #expect(!composer.isPredictingNext)
+    }
+
+    @Test func anotherFieldStartsANewChain() {
+        let composer = makeLinked()
+        say("にほん", composer)
+        let before = links!.links
+        composer.enterField() // すぐに移っても切る
+        #expect(composer.choices.isEmpty)
+        say("わたし", composer)
+        #expect(links!.links == before)
+        say("にほん", composer)
+        composer.abandon() // キーボードを閉じた
+        #expect(composer.choices.isEmpty)
+    }
+
+    @Test func fieldThatShowsNothingKeepsTheChain() {
+        let composer = makeLinked()
+        field.hidesOtherLines = true
+        say("にほん", composer)
+        field.text = "日本\n" // 文脈は空になる
+        clock += 1
+        composer.dropIfLost()
+        #expect(composer.choices == ["学校"])
+    }
+
+    @Test func deletedTextIsForgottenAndTheRightOneIsLearned() {
+        let composer = makeLinked()
+        let before = links!.links
+        say("にほん", composer)
+        say("わたしは", composer)
+        #expect(links!.links != before && composer.choices.isEmpty)
+        composer.delete()
+        #expect(field.text == "日本私" && links!.links == before && composer.choices.isEmpty)
+        composer.delete()
+        #expect(field.text == "日本" && composer.choices == ["学校"]) // すべて消えたら、前の続きに戻る
+        say("わたし", composer)
+        #expect(links!.links.contains { $0.before == "日本" && $0.text == "私" })
+        #expect(!links!.links.contains { $0.text == "私は" })
+    }
+
+    @Test func textAfterALeftoverIsNotLinked() {
+        let composer = makeLinked()
+        let before = links!.links
+        say("にほん", composer)
+        say("わたしは", composer)
+        composer.delete()
+        say("がっこう", composer)
+        #expect(field.text == "日本私学校" && links!.links == before)
+        say("にほん", composer) // ここからは新しいつながり
+        #expect(links!.links.contains { $0.before == "学校" && $0.text == "日本" })
+    }
+
+    @Test func deletingAMarkKeepsTheOffer() {
+        let composer = makeLinked()
+        say("にほん", composer)
+        composer.type("。")
+        composer.delete()
+        #expect(field.text == "日本" && composer.choices == ["学校"])
+        composer.delete()
+        composer.delete()
+        #expect(field.text.isEmpty && composer.choices.isEmpty)
+        composer.delete()
+        #expect(composer.choices.isEmpty)
+    }
+
+    @Test func phrasesAppearWhenTheyArrive() {
+        links = PhraseLinks()
+        let composer = makeComposer()
+        func say(_ reading: String, as text: String) {
+            editor.split[reading] = [Clause(length: 1, text: String(text.prefix(1))), Clause(length: 1, text: "の"), Clause(length: 2, text: "猫")]
+            for c in reading { composer.type(c) }
+            composer.receive([text], for: requests.last!.id)
+            composer.enter()
+        }
+        say("きのねこ", as: "木の猫")
+        self.say("にほん", composer)
+        start(composer)
+        editor.isSlow = true
+        var updates = 0
+        composer.onUpdate = { updates += 1 }
+        say("いのねこ", as: "井の猫")
+        #expect(composer.choices.isEmpty)
+        updates = 0
+        editor.arrive()
+        #expect(composer.choices == ["日本"] && updates == 1) // 文は違っても、最後の文節の続きが出る
+        // 打ち始めたあとに届いても、画面は変えない
+        start(composer)
+        say("いのねこ", as: "井の猫")
+        type("わ", composer)
+        updates = 0
+        editor.arrive()
+        #expect(updates == 0)
+        composer.delete()
+        #expect(composer.choices == ["日本"])
+    }
+
+    @Test func partOfAClauseCommitIsLinked() {
+        links = PhraseLinks()
+        let composer = makeComposer()
+        type("にほんご", composer)
+        composer.moveCursor(by: 1) // <にほん><ご>
+        composer.enter()
+        #expect(field.text == "<にほん>" && composer.isComposing)
+        composer.enter()
+        #expect(links!.links.map(\.before) == ["<にほん>", "<にほん>"])
+        #expect(links!.links.map(\.reading) == ["ご", "ご"])
+    }
+
+    @Test func chosenPredictionIsLinkedWithItsWholeReading() {
+        links = PhraseLinks()
+        let composer = makeComposer()
+        say("がっこう", composer)
+        start(composer)
+        say("にほん", composer)
+        type("がっ", composer)
+        composer.choose(composer.candidates.firstIndex(of: "学校")!)
+        #expect(field.text == "日本学校")
+        #expect(links!.links.map(\.reading) == ["がっこう", "がっこう"] && links!.links.map(\.text) == ["学校", "学校"])
+    }
+
+    @Test func longTextIsOnlyLinkedByItsPhrases() {
+        links = PhraseLinks()
+        let long = String(repeating: "な", count: 26)
+        let clauses = [Clause(length: 13, text: "<長い"), Clause(length: 1, text: "の"), Clause(length: 12, text: "話>")]
+        editor.split[long] = clauses
+        let composer = makeComposer()
+        for c in long { composer.type(c) }
+        composer.receive(["<長いの話>"], for: requests.last!.id)
+        composer.commit()
+        #expect(links!.links.map(\.before) == ["<長いの"] && links!.links.map(\.text) == ["話>"])
+        #expect(memory.isEmpty)
     }
 }
 

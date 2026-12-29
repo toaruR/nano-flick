@@ -135,6 +135,74 @@ func run() throws {
     }
     predicting.commit()
 
+    // 続きの予測。確定した文を文節に分け、つながりを覚える
+    let links = PhraseLinks(), splitting = ConversionMemory()
+    var savedBytes = 0
+    links.onChange = { savedBytes = $0.count }
+    var asked: ConversionRequest?
+    let writing = Composer(target: field, converter: .init(
+        start: { _ in },
+        wait: {
+            asked = $0
+            return engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading)
+        }
+    ))
+    func commit(_ reading: String) {
+        field.text = ""
+        writing.enterField()
+        for c in reading { writing.type(c) }
+        writing.settle()
+        let text = field.marked
+        writing.commit()
+        let id = links.commit(reading, as: text), start = DispatchTime.now()
+        var isDone = false
+        engine.splitClauses(asked!, shown: text) { clauses in
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
+            let phrases = splitting.phrases(reading, as: text, clauses: clauses)
+            links.resolve(id, phrases: phrases)
+            print("     つながり:", phrases.map(\.text).joined(separator: "|"), "(\(reading.count) 字)", String(format: "%.1fms", ms))
+            isDone = true
+        }
+        while !isDone { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+    let mail = ["まいどおせわになっております。", "やまだしょうじのさとうです。", "つきましては、らいしゅうのかいぎのけんでごれんらくいたしました。",
+                "おせわになっております。つきましてはごかくにんをおねがいいたします。",
+                "いつもおせわになっております。やまだしょうじのさとうです。らいしゅうのかいぎのしりょうをおおくりしますので、ごかくにんをおねがいいたします。"]
+    for reading in mail { commit(reading) }
+    links.breakChain()
+    commit(mail[0])
+    let offeredNext = links.continuations.map(\.text)
+    check(offeredNext.first == engine.convertNow(id: 0, context: "", reading: "やまだしょうじのさとうです")?.first,
+          "続き: " + offeredNext.joined(separator: " / ") + " (保存 \(savedBytes) バイト)")
+    links.breakChain()
+
+    // 同じことを、打つところから通しで行う。続きは押すだけで入れる
+    let chaining = Composer(target: field, converter: .init(
+        start: { _ in },
+        wait: { engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
+    ), editor: engine, memory: ConversionMemory(), links: PhraseLinks())
+    func write(_ reading: String) {
+        for c in reading { chaining.type(c) }
+        chaining.enter()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    }
+    let letter = ["まいどおせわになっております。", "やまだしょうじのさとうです。", "つきましてはごかくにんをおねがいいたします。"]
+    field.text = ""
+    chaining.enterField()
+    for reading in letter { write(reading) }
+    let written = field.text
+    field.text = ""
+    chaining.enterField()
+    write(letter[0])
+    while let first = chaining.choices.first, field.text.count < 60 {
+        print("     通し:", chaining.choices.joined(separator: " / "))
+        chaining.choose(0)
+        chaining.type("。")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        check(field.text.hasSuffix(first + "。"), "押した続き: " + field.text)
+    }
+    check(field.text == written, "通しで同じ文になる: " + written)
+
     // 辞書
     if dictionaries != nil {
         for (reading, wanted) in [("りんご", "apple"), ("にほん", "🇯🇵"), ("えがお", "😻"), ("にこにこ", "😊"), ("ごんべんにふるとり", "誰"),
@@ -146,6 +214,17 @@ func run() throws {
             check(composer.candidates.contains(wanted), "\(reading) → \(wanted) (全 \(composer.candidates.count) 件 \(Int(ms))ms): "
                 + composer.candidates.prefix(6).joined(separator: " / "))
             composer.commit()
+        }
+        // 足した語は、一覧を開かなくても帯に出て、文の頭ではいつもの変換より先に出ない
+        for reading in ["わら", "わらい"] {
+            field.text = ""
+            composer.enterField()
+            type(reading)
+            let shown = composer.candidates
+            check(shown.contains("(笑)") && shown.contains("（笑）") && !shown[0].contains("笑)") && !shown[0].contains("笑）"),
+                  "\(reading): " + shown.joined(separator: " / "))
+            composer.choose(shown.firstIndex(of: "(笑)")!)
+            check(field.text.hasSuffix("(笑)"), "\(reading) → " + field.text.suffix(3))
         }
         type("はし")
         composer.space()

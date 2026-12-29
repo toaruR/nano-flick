@@ -10,6 +10,8 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var clicks = true
     /// キーを押したときの振動。
     public var haptics = false
+    /// 確定したあと、前に続けて使った文や文節を候補の帯に出す。オフの間は覚えもしない。
+    public var predictsNext = true
 
     public init() {}
 
@@ -19,6 +21,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         showsStatus = try values.decodeIfPresent(Bool.self, forKey: .showsStatus) ?? false
         clicks = try values.decodeIfPresent(Bool.self, forKey: .clicks) ?? true
         haptics = try values.decodeIfPresent(Bool.self, forKey: .haptics) ?? false
+        predictsNext = try values.decodeIfPresent(Bool.self, forKey: .predictsNext) ?? true
     }
 
     private static let key = "settings"

@@ -3,7 +3,7 @@
 import NanoFlickCore
 import UIKit
 
-/// 横に並べた候補。候補がないときは、配列の切り替えと、設定でオンなら確認用のメモリと速さを出す。
+/// 横に並べた候補。直前の確定の続きを出すときは、右端のボタンを残す。候補がないときは、配列の切り替えと、設定でオンなら確認用のメモリと速さを出す。
 final class CandidateBar: UIView {
     var onAdjust: (() -> Void)?
     var onDismiss: (() -> Void)?
@@ -57,7 +57,7 @@ final class CandidateBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ state: CandidateState, reading edited: (text: String, caret: Int)?, meaning text: String?, status statusText: String, slot: Int, canAdjust: Bool, isExpanded: Bool) {
+    func show(_ state: CandidateState, reading edited: (text: String, caret: Int)?, meaning text: String?, status statusText: String, slot: Int, canAdjust: Bool, isPredictingNext: Bool, isExpanded: Bool) {
         let isEmpty = state.titles.isEmpty && edited == nil
         reading.isHidden = edited == nil
         if let edited { reading.show(edited.text, caret: edited.caret) }
@@ -67,11 +67,11 @@ final class CandidateBar: UIView {
         status.isHidden = !isEmpty
         report.isHidden = !isEmpty
         status.text = statusText
-        adjust.isHidden = !(isEmpty && canAdjust)
+        adjust.isHidden = !((isEmpty || isPredictingNext) && canAdjust)
         dismiss.isHidden = adjust.isHidden
-        slots.isHidden = adjust.isHidden
+        slots.isHidden = !(isEmpty && canAdjust)
         slots.selectedSegmentIndex = slot
-        expand.isHidden = !(state.titles.count > 3 || isExpanded)
+        expand.isHidden = isPredictingNext || !(state.titles.count > 3 || isExpanded)
         expand.setImage(UIImage(systemName: isExpanded ? "chevron.up" : "chevron.down"), for: .normal)
         expand.accessibilityLabel = isExpanded ? "候補一覧を閉じる" : "すべての候補を表示"
         setNeedsLayout()
@@ -79,7 +79,7 @@ final class CandidateBar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let side: CGFloat = expand.isHidden ? 0 : 40
+        let side: CGFloat = !adjust.isHidden ? 96 : expand.isHidden ? 0 : 40
         // 意味があるときだけ、候補の下に 1 行を空ける
         let caption: CGFloat = meaning.text == nil ? 0 : 13
         list.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - side), height: bounds.height - caption)

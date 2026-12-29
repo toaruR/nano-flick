@@ -93,6 +93,37 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual(text, converted)
     }
 
+    /// 確定した直後は、アプリが空にしても文字が残る (0.0.15 からある)。空白を足してから空にする。
+    private func clear() {
+        press("空白")
+        app.buttons["文字を消す"].tap()
+        pause(0.8)
+        XCTAssertEqual(text, "")
+    }
+
+    /// 一度続けて打ったものが、次は何も打たずに出る。欄が空になったら消える。
+    func testNextIsPredicted() {
+        press("か", "な", "確定")
+        pause(0.8)
+        let first = text
+        press("や", "ま", "確定")
+        pause(0.8)
+        let second = String(text.dropFirst(first.count))
+        clear()
+        XCTAssertFalse(key(second).exists, "欄を空にしたあと")
+        press("か", "な", "確定")
+        XCTAssertTrue(key(second).waitForExistence(timeout: 3), "\(first) の続きに \(second) が出ない")
+        XCTAssertTrue(key("盤面を調整").exists && key("キーボードを閉じる").exists)
+        press(second)
+        pause(0.8)
+        XCTAssertEqual(text, first + second)
+        clear()
+        press("か", "な", "確定")
+        XCTAssertTrue(key(second).waitForExistence(timeout: 3))
+        clear()
+        XCTAssertFalse(key(second).exists, "続きを出している間に空にした")
+    }
+
     /// 送信したアプリが、未確定のまま、または確定した直後に欄を空にする。
     func testFieldClearedByTheApp() {
         for (commits, wait) in [(false, 0.0), (false, 1.0), (true, 0.0), (true, 1.0)] {

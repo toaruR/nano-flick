@@ -20,6 +20,10 @@ import xml.etree.ElementTree as ET
 
 SRC, OUT = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 HIRA = re.compile(r"[ぁ-ゖー0-9a-z]{2,32}")
+# 元データにない語。(読み, 表記, 意味)
+EXTRA = [("わら", surface, "笑いを表す語") for surface in ("(笑)", "（笑）")]
+# いつもの変換より先に出ると困る読み。変換には加えず、顔文字と同じく候補の後ろに添える。(読み, 表記)
+APPENDED = [("わらい", surface) for _, surface, _ in EXTRA]
 RARE = {"archaic", "obsolete term", "rare term", "historical term", "dated term"}
 
 
@@ -131,6 +135,7 @@ def meanings(common):
                 if len(text) >= 2 and not skip.search(text) and "form_of" not in sense:
                     found[word] = text if len(text) <= 48 else text[:47] + "…"
                     break
+    found.update((surface, meaning) for _, surface, meaning in EXTRA)
     write_lookup("meanings", list(found.items()))
 
 
@@ -204,10 +209,14 @@ def kaomoji():
         face, keys = line.split("\t")[:2]
         everything.append(face)
         rows += [(key, face) for key in keys.split()]
-    write_lookup("kaomoji", rows + [(key, face) for key in ("かお", "かおもじ") for face in everything])
+    write_lookup("kaomoji", rows + [(key, face) for key in ("かお", "かおもじ") for face in everything] + APPENDED)
 
 
-# --- 分野の語
+# --- 自分で足す語と、分野の語
+
+
+def extra():
+    write_words("extra", [(reading, surface) for reading, surface, _ in EXTRA], "一般名詞")
 
 
 def laws():
@@ -257,6 +266,7 @@ def medical():
     write_words("medical", words, "一般名詞")
 
 
+extra()
 if have("JMdict_e.gz"):
     common = jmdict()
     if have("jawikt.jsonl.gz"):

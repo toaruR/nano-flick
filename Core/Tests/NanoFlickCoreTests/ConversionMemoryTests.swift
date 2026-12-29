@@ -77,6 +77,15 @@ struct ConversionMemoryTests {
         #expect(predict("み").isEmpty && predict("あれを") == ["アレを観た"])
     }
 
+    @Test func sentencesEndPhrases() {
+        let memory = ConversionMemory()
+        memory.use("なっております。つきましては", as: "なっております。つきましては", clauses: [
+            Clause(length: 3, text: "なって"), Clause(length: 4, text: "おります"), Clause(length: 1, text: "。"),
+            Clause(length: 4, text: "つきまし"), Clause(length: 2, text: "ては"),
+        ])
+        #expect(memory.predictions(for: "つき", converted: "つき").map(\.text) == ["つきましては", "つきまし"])
+    }
+
     @Test func marksAndSmallKanaCanBeLeftOut() {
         let memory = ConversionMemory()
         func use(_ reading: String, _ text: String) {

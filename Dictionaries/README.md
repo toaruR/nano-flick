@@ -16,6 +16,7 @@
 | `lookup/emoji`、`lookup/countries` | 絵文字、国名 | [Unicode CLDR](https://github.com/unicode-org/cldr) 47 | Unicode License v3 |
 | `lookup/emoji-groups` | 絵文字の一覧の種類と並び | [emojibase-data](https://github.com/milesj/emojibase) 16.0.3 の `ja/data.json` | MIT（`emojibase.txt`） |
 | `lookup/kaomoji` | 顔文字 | [Mozc](https://github.com/google/mozc) の `src/data/emoticon/emoticon.tsv`（83e3c2b） | BSD-3-Clause（`mozc.txt`） |
+| `words/extra` | 元データにない語（「(笑)」など。`tools/make-dictionaries.py` の `EXTRA`。意味は `lookup/meanings` に、後ろに添えるだけの読みは `lookup/kaomoji` に入る） | このリポジトリで書いたもの | MIT |
 | `radicals.tsv` | 部首の呼び名 | このリポジトリで書いたもの | MIT |
 
 - SudachiDict は、変換モデルに付いている辞書にもう入っているので、ここにはない。

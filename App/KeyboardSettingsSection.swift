@@ -28,10 +28,11 @@ struct KeyboardSettingsSection: View {
         Section {
             Toggle("キーを押したときの音", isOn: $settings.clicks)
             Toggle("キーを押したときの振動", isOn: $settings.haptics)
+            Toggle("続きの予測", isOn: $settings.predictsNext)
             Toggle("メモリと変換の速さを表示", isOn: $settings.showsStatus)
             Button("設定をキーボードへ送り直す") { send() }
             Button("学習を消す", role: .destructive) { isAsking = true }
-                .confirmationDialog("キーボードが覚えた表記をすべて消しますか？", isPresented: $isAsking, titleVisibility: .visible) {
+                .confirmationDialog("キーボードが覚えた表記と、続けて使った語の並びをすべて消しますか？", isPresented: $isAsking, titleVisibility: .visible) {
                     Button("すべて消す", role: .destructive) {
                         KeyboardMail.send(Data([1]), as: KeyboardSettings.forgetType)
                         message = "10 分以内にキーボードを開くと消えます。"
@@ -41,7 +42,7 @@ struct KeyboardSettingsSection: View {
         } header: {
             Text("キーボードの設定")
         } footer: {
-            Text("設定はクリップボードを通して渡すので、「フルアクセスを許可」が要ります。振動にも要ります。音は、iPhone の設定の「サウンドと触覚」でキーボードの音を切っていると鳴りません。")
+            Text("設定はクリップボードを通して渡すので、「フルアクセスを許可」が要ります。振動にも要ります。音は、iPhone の設定の「サウンドと触覚」でキーボードの音を切っていると鳴りません。続きの予測は、続けて確定した文や語の並びをキーボードの中に覚え、確定したあとに次の候補として出します。オフの間は覚えません。")
         }
         .onChange(of: settings) { _ in send() }
     }
