@@ -28,6 +28,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private let board = BoardView()
     private let bar = CandidateBar()
     private let adjustBar = AdjustBar()
+    private let lockBar = LockBar()
     private let eraseBar = EraseBar()
     /// ⌫ を滑らせて選んでいる、消す範囲。`text` の末尾の `count` 文字。
     private var erasing: (text: String, count: Int)?
@@ -53,6 +54,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var undoStack: [BoardShape] = []
     /// 高さを引き始めたときの、指からキーボードの下端までの距離と、高さの倍率。
     private var heightDrag: (distance: CGFloat, scale: Double)?
+    /// 調整がロックされているときに、調整のボタンを押した。
+    private var isShowingLock = false
     private static let preparing = "変換を準備中"
     private var engineState = KeyboardViewController.preparing
     private var height: NSLayoutConstraint?
@@ -87,7 +90,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             anchor.topAnchor.constraint(equalTo: view.topAnchor), anchor.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             anchor.leadingAnchor.constraint(equalTo: view.leadingAnchor), anchor.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        for part in [background, bar, adjustBar, eraseBar, board, panel, symbols] { view.addSubview(part) }
+        for part in [background, bar, adjustBar, lockBar, eraseBar, board, panel, symbols] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0) }
         board.onPress = { [weak self] in self?.giveFeedback() }
         board.onSlide = { [weak self] steps in
@@ -98,6 +101,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
         board.onErase = { [weak self] count in
             guard let self else { return }
+            self.isShowingLock = false
             let text = self.composer.erasable
             self.erasing = (text, min(count, text.count))
             self.refresh()
@@ -158,7 +162,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         Self.engine.open(model: model, dictionaries: Self.dictionaries.path) { ok in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.engineState = ok ? "" : "変換を開始できません。かなだけ入力できます"
+                self.engineState = ok ? "" : (Device.canConvert ? "変換を開始できません。かなだけ入力できます" : "この機種では変換を使えません。かなだけ入力できます")
                 if ok { self.composer.converterReady() }
                 self.showBackground() // モデルを読んだあとの残りで決める
                 self.refresh()
@@ -175,7 +179,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         Self.memory.load(UserDefaults.standard.data(forKey: Self.memoryKey))
         Self.links.load(UserDefaults.standard.data(forKey: Self.linksKey))
         settings = KeyboardSettings.load()
-        if hasFullAccess { receiveFromApp() }
+        if let group = SharedFolder.group { read(group) } else if hasFullAccess { receiveFromApp() }
         composer.predictsNext = settings.predictsNext
         backgroundRetryDelay = Self.firstBackgroundRetry
         if engineState != Self.preparing { showBackground() }
@@ -216,6 +220,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         let area = content.inset(by: UIEdgeInsets(top: 0, left: view.safeAreaInsets.left, bottom: 0, right: view.safeAreaInsets.right))
         bar.frame = CGRect(x: area.minX, y: area.minY, width: area.width, height: Self.barHeight)
         adjustBar.frame = bar.frame
+        lockBar.frame = bar.frame
         eraseBar.frame = bar.frame
         panel.frame = CGRect(x: area.minX, y: area.minY + Self.barHeight, width: area.width, height: max(0, area.height - Self.barHeight - 3))
         symbols.frame = panel.frame
@@ -232,7 +237,18 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         refresh()
     }
 
-    /// アプリがクリップボードに置いたものを受け取る。フルアクセスがないと読めない。
+    /// アプリが共有の場所に書いたものを読む。フルアクセスは要らない。背景画像は、出すときに読む。
+    private func read(_ group: SharedFolder) {
+        if let next = group.settings { settings = next }
+        let handledKey = "forget.handled"
+        if let request = group.forgetRequest, request != UserDefaults.standard.string(forKey: handledKey) {
+            Self.memory.clear()
+            Self.links.clear()
+            UserDefaults.standard.set(request, forKey: handledKey)
+        }
+    }
+
+    /// App Group のない署名のとき、アプリがクリップボードに置いたものを受け取る。フルアクセスがないと読めない。
     private func receiveFromApp() {
         let clipboard = UIPasteboard.general
         let types = [BoardImageStore.packageType, KeyboardSettings.packageType, KeyboardSettings.forgetType]
@@ -304,6 +320,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         bar.backgroundColor = color
         bar.tintColor = hasImage ? .label : nil
         adjustBar.backgroundColor = color
+        lockBar.backgroundColor = color
         eraseBar.backgroundColor = color
     }
 
@@ -340,9 +357,11 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
         board.apply(keys: Layouts.keys(layout, needsGlobe: needsInputModeSwitchKey, isComposing: composer.isComposing, enterLabel: enter),
                     shape: shape, letterCase: letterCase, editTarget: adjusting, selectedSlot: selectedSlot, imageOpacity: background.keyOpacity)
-        bar.isHidden = adjusting != nil || erasing != nil
+        bar.isHidden = adjusting != nil || isShowingLock || erasing != nil
         eraseBar.isHidden = erasing == nil
         if let erasing { eraseBar.show(erasing.text, count: erasing.count) }
+        lockBar.isHidden = !isShowingLock
+        lockBar.canReset = shape != BoardShape()
         adjustBar.isHidden = adjusting == nil
         if let adjusting {
             adjustBar.show(target: adjusting, canScale: adjusting == .board || selectedSlot != nil, canUndo: !undoStack.isEmpty,
@@ -379,6 +398,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private func perform(_ action: KeyAction) { composer.whenQuiet { [weak self] in self?.performNow(action) } }
 
     private func performNow(_ action: KeyAction) {
+        isShowingLock = false // 打ち始めたら、候補の帯に戻す
         switch action {
         case .kana(let c): composer.type(c)
         case .text(let text):  composer.insertDirectly(letterCase.apply(to: text))
@@ -449,13 +469,35 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     private func saveShape() { slots.save(shape, landscape: isLandscape) }
 
+    /// 盤面の調整を使えるか。期限はここで判定するので、アプリを開かなくても切り替わる。
+    private var canAdjust: Bool {
+        #if STORE
+        let key = "entitlement.lastSeen"
+        let now = Entitlement.latest(Date(), UserDefaults.standard.object(forKey: key) as? Date)
+        UserDefaults.standard.set(now, forKey: key)
+        return (SharedFolder.group?.entitlement ?? Entitlement()).state(now: now).canAdjust
+        #else
+        return true
+        #endif
+    }
+
     private func connectAdjusting() {
         bar.onAdjust = { [weak self] in
             guard let self else { return }
             self.composer.commit()
             self.closeSymbols()
-            self.adjusting = .board
+            // 止めるのは入口だけ。調整の途中で期限が来ても、最後まで続けられる
+            if self.canAdjust { self.adjusting = .board } else { self.isShowingLock = true }
             self.refresh()
+        }
+        lockBar.onReset = { [weak self] in
+            self?.isShowingLock = false
+            self?.apply(BoardShape())
+            self?.updateHeight()
+        }
+        lockBar.onClose = { [weak self] in
+            self?.isShowingLock = false
+            self?.refresh()
         }
         board.onSelect = { [weak self] slot in
             self?.selectedSlot = slot
@@ -560,6 +602,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     private func stopAdjusting() {
+        isShowingLock = false
         adjusting = nil
         selectedSlot = nil
         undoStack = []

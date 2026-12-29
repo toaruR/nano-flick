@@ -10,6 +10,8 @@ settings:
     TARGETED_DEVICE_FAMILY: "1"
     MARKETING_VERSION: "0.0.22"
     CURRENT_PROJECT_VERSION: "22"
+    # ストア用のビルドでは、xcodebuild に NANOFLICK_STORE=STORE を渡す。盤面の調整が、体験と買い切りの対象になる
+    NANOFLICK_STORE: ""
 packages:
   Core:
     path: Core
@@ -21,9 +23,12 @@ targets:
     platform: iOS
     scheme:
       testTargets: [UITests]
+      storeKitConfiguration: NanoFlick.storekit
     sources:
       - path: App
-        excludes: [Licenses]
+        excludes: [Licenses, PrivacyInfo.xcprivacy]
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: App/Licenses
         type: folder
         buildPhase: resources
@@ -31,7 +36,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.nanoflick.ios
         GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: NanoFlick.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(NANOFLICK_STORE)"
         INFOPLIST_KEY_CFBundleDisplayName: テナリフリック
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
@@ -44,7 +52,9 @@ targets:
     platform: iOS
     sources:
       - path: Keyboard
-        excludes: [Info.plist]
+        excludes: [Info.plist, PrivacyInfo.xcprivacy]
+      - path: Keyboard/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: model
         type: folder
         buildPhase: resources
@@ -55,6 +65,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.nanoflick.ios.keyboard
         INFOPLIST_FILE: Keyboard/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NanoFlick.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(NANOFLICK_STORE)"
         APPLICATION_EXTENSION_API_ONLY: YES
         OTHER_LDFLAGS: ["$(inherited)", "-L$(SRCROOT)/build/lib", "-lmitsume_ggml", "-lc++", "-framework", "Accelerate"]
     dependencies:

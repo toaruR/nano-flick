@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+import NanoFlickCore
 import SwiftUI
 
 @main
@@ -18,13 +19,18 @@ struct ContentView: View {
 
     @State private var text = ""
     @StateObject private var image = BoardImageSettings()
+    @StateObject private var store = Store()
+    @Environment(\.scenePhase) private var phase
     @State private var isTyping = false
 
     var body: some View {
         NavigationStack {
             Form {
+                if !Device.canConvert {
+                    Section { Text("この機種では、かな漢字変換を使えません。かなの入力だけができます。変換には、A13 以降のチップを載せた機種が必要です。") }
+                }
                 Section("使い方") {
-                    Text("設定 → 一般 → キーボード → キーボード → 新しいキーボードを追加 で「テナリフリック」を選びます。フルアクセスは、背景画像と、下の「キーボードの設定」を使うときだけ要ります。")
+                    Text("設定 → 一般 → キーボード → キーボード → 新しいキーボードを追加 で「テナリフリック」を選びます。フルアクセスは、\(SharedFolder.group == nil ? "背景画像と、下の「キーボードの設定」" : "キーを押したときの振動")を使うときだけ要ります。")
                     Button("設定を開く") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
@@ -39,7 +45,8 @@ struct ContentView: View {
                         }
                     Button("文字を消す") { text = "" }
                 }
-                BoardImageSection(settings: image)
+                if Store.isSelling { StoreSection(store: store) }
+                BoardImageSection(settings: image, isLocked: !store.canAdjust)
                 KeyboardSettingsSection()
                 Section {
                     NavigationLink("ライセンス") { LicensesView() }
@@ -48,6 +55,7 @@ struct ContentView: View {
             }
             .navigationTitle("テナリフリック")
             .onChange(of: image.reopenRequests) { reopenKeyboard() }
+            .task(id: phase) { if phase == .active { await store.reload() } }
         }
     }
 

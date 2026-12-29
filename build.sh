@@ -95,6 +95,8 @@ APP=build/dd/Build/Products/Release-iphoneos/NanoFlick.app
 test -s "$APP/PlugIns/Keyboard.appex/model/lexicon.dict"
 test -s "$APP/Assets.car"
 test -s "$APP/Licenses/mozc.txt"
+test -s "$APP/PrivacyInfo.xcprivacy"
+test -s "$APP/PlugIns/Keyboard.appex/PrivacyInfo.xcprivacy"
 test -s "$APP/PlugIns/Keyboard.appex/Dictionaries/jmdict.mdict"
 test -s "$APP/PlugIns/Keyboard.appex/Dictionaries/translations.tsv"
 codesign --force --sign - "$APP/PlugIns/Keyboard.appex"
