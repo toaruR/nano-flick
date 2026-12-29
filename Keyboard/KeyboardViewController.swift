@@ -369,7 +369,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         trace.add(hasText ? "変化 文字あり 前" : "変化 文字なし 前", textBefore)
-        composer.dropIfLost()
+        composer.dropIfLost(isNotified: true)
         refresh()
     }
 

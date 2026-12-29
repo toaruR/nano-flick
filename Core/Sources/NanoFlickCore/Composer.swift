@@ -523,8 +523,9 @@ public final class Composer {
     // MARK: - 入力欄の変化
 
     /// 送信や別の場所へのタップで、入力欄から未確定が消えていたら忘れる。キーを押したときと、未確定の間は定期的に呼ぶ。
+    /// 欄が変わったと知らせが来たときは isNotified を true にする。知らせは自分の編集では来ないので、空になっていれば待たずに忘れる。
     @discardableResult
-    public func dropIfLost() -> Bool {
+    public func dropIfLost(isNotified: Bool = false) -> Bool {
         guard isComposing else { return false }
         if loose != nil { return dropIfMoved() }
         let before = target.textBefore, hasText = target.hasText
@@ -532,9 +533,9 @@ public final class Composer {
         // 打ってすぐ送信されても気づけるように、あったかどうかは待たずに覚える
         if hasText { hadText = true }
         if place == .withMarked { (includesMarked, wasPresent) = (true, true) }
-        guard now() - lastEdit > Self.settleTime else { return false }
-
         let isGone = hadText && !hasText
+        guard now() - lastEdit > Self.settleTime || isNotified && isGone else { return false }
+
         let isLost = switch place {
         case .withMarked: false
         // カーソルを読みの先頭に置くと、未確定を含む欄でも文脈は打ち始めと同じになる
@@ -609,7 +610,8 @@ public final class Composer {
         } else if let loose, before.hasSuffix(loose) {
             looseContext = before
             return false
-        } else if now() - lastEdit <= Self.settleTime {
+        } else if target.hasText, now() - lastEdit <= Self.settleTime {
+            // 空なら送信されたので待たない。待つ間に次の字を打つと、送った文が戻る
             return false
         } else {
             // 空になっただけなら、送信された

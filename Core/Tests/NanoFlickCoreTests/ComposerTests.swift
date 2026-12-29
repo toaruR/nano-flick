@@ -714,6 +714,43 @@ final class ComposerTests {
         #expect(field.text == "" && field.marked == "に")
     }
 
+    /// 印を外した直後に送信し、すぐ次を打っても、送った文は戻らない。
+    @Test func keyRightAfterSendingAReleasedTextStartsAnew() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        composer.releaseMark()
+        runNext()
+        clock += 0.07
+        field.text = ""
+        clock += 0.14
+        composer.type("に")
+        #expect(field.text == "" && field.marked == "に")
+    }
+
+    /// 打ってすぐ送信し、すぐ次を打っても、送った文は戻らない。
+    @Test(arguments: [false, true]) func keyRightAfterSendingAMarkedTextStartsAnew(isNotified: Bool) {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 0.1
+        composer.dropIfLost()
+        field.marked = ""
+        clock += 0.05
+        #expect(composer.dropIfLost(isNotified: isNotified) == isNotified)
+        composer.type("に")
+        #expect((field.marked == "に") == isNotified) // 知らせがなければ、文脈が遅れているだけかもしれない
+    }
+
+    /// 前の送信の知らせが遅れて届いても、打ち始めた字は消えない。
+    @Test func lateNoticeKeepsTheNewComposition() {
+        field.hidesMarked = true
+        let composer = makeComposer()
+        composer.type("に")
+        field.marked = "" // hasText がまだ古い
+        #expect(!composer.dropIfLost(isNotified: true))
+        #expect(composer.isComposing)
+    }
+
     @Test func correctedReadingIsCommittedAsItIs() {
         let composer = makeComposer()
         type("にほん", composer)
