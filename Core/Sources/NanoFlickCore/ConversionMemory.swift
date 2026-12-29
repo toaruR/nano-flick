@@ -30,7 +30,7 @@ public final class ConversionMemory {
 
     static let limit = 1000
     /// これより長い読みは覚えない。同じ文をまた打つことは少なく、打った文章をなるべく残さないため。
-    static let maxReading = 24
+    nonisolated static let maxReading = 24
     /// かなのまま使った語を覚える、最短の長さ。
     static let minKana = 3
     /// 選ばずに確定した語を覚える数。語と文は別々に数える。
@@ -97,9 +97,19 @@ public final class ConversionMemory {
 
     /// また使った語を、いちばん新しいものにする。
     func use(_ entry: Entry) {
+        // 登録した語から来たものは、選んだ表記として覚えていることを知らない
+        let known = entries.last { $0.reading == entry.reading && $0.text == entry.text }
         entries.removeAll { $0.reading == entry.reading && $0.text == entry.text }
-        entries.append(entry)
+        entries.append(known ?? entry)
+        trim()
         save()
+    }
+
+    /// ユーザー辞書から消した語を忘れる。
+    public func forget(_ words: [UserDictionary.Word]) {
+        let count = entries.count
+        entries.removeAll { entry in words.contains { $0.reading == entry.reading && $0.text == entry.text } }
+        if entries.count != count { save() }
     }
 
     private static let particles: Set = ["は", "が", "を", "に", "へ", "と", "で", "も", "の", "や", "から", "まで", "より"]
@@ -165,19 +175,24 @@ public final class ConversionMemory {
     /// 打ちかけの読みで始まるものを、語、文の順に、それぞれ新しい順で返す。`converted` は今の読みの変換。
     /// 全体のほかに、助詞などの後ろも打ちかけとみなす (「これはがくしゅ」→「これは学習文字列」)。
     func predictions(for reading: String, converted: String) -> [Prediction] {
-        var found = matches(reading).map { Prediction(text: $0.text, reading: $0.reading, entry: $0) }
-        for i in reading.indices.reversed() where Self.boundaries.contains(reading[i]) {
+        let found = Self.search(reading, converted: converted) { typed, _ in matches(typed) }
+        return Array(found.filter { !$0.entry.countsAsSentence }.prefix(Self.maxWords)
+            + found.filter(\.entry.countsAsSentence).prefix(Self.maxSentences))
+    }
+
+    /// 読みの全体と、助詞などの後ろを `matches` で探す。後ろのときは true を渡す。
+    static func search(_ reading: String, converted: String, matches: (String, Bool) -> [Entry]) -> [Prediction] {
+        var found = matches(reading, false).map { Prediction(text: $0.text, reading: $0.reading, entry: $0) }
+        for i in reading.indices.reversed() where boundaries.contains(reading[i]) {
             let mark = String(reading[i])
-            guard Self.onlyRange(of: mark, in: reading) != nil, let place = Self.onlyRange(of: mark, in: converted) else { continue }
-            let rest = matches(String(reading[reading.index(after: i)...]))
+            guard onlyRange(of: mark, in: reading) != nil, let place = onlyRange(of: mark, in: converted) else { continue }
+            let rest = matches(String(reading[reading.index(after: i)...]), true)
             guard !rest.isEmpty else { continue }
             found += rest.map { Prediction(text: converted[..<place.upperBound] + $0.text, reading: reading[...i] + $0.reading, entry: $0) }
             break
         }
         var seen = Set<String>()
-        found = found.filter { seen.insert($0.text).inserted }
-        return Array(found.filter { !$0.entry.countsAsSentence }.prefix(Self.maxWords)
-            + found.filter(\.entry.countsAsSentence).prefix(Self.maxSentences))
+        return found.filter { seen.insert($0.text).inserted }
     }
 
     /// 語と文節は 1 文字目から、文は `sentenceTyped` 文字目から。打ったとおりに始まるものを先にする。

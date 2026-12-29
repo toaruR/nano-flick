@@ -50,6 +50,12 @@ public enum Kana {
         c == "々" || c.unicodeScalars.first!.properties.isIdeographic
     }
 
+    static func hiragana(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map {
+            (0x30A1...0x30F6).contains($0.value) ? Unicode.Scalar($0.value - 0x60)! : $0
+        }))
+    }
+
     public static func katakana(_ text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.map {
             (0x3041...0x3096).contains($0.value) ? Unicode.Scalar($0.value + 0x60)! : $0

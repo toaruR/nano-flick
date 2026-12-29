@@ -7,7 +7,7 @@ import UIKit
 /// アプリとキーボードは保存場所を共有できないので、クリップボードで渡す。10 分で消え、ほかの端末には送られない。
 @MainActor
 enum KeyboardMail {
-    private static let types = [BoardImageStore.packageType, KeyboardSettings.packageType, KeyboardSettings.forgetType]
+    private static let types = [BoardImageStore.packageType, KeyboardSettings.packageType, KeyboardSettings.forgetType, UserDictionary.packageType]
 
     static func send(_ data: Data, as type: String) {
         let board = UIPasteboard.general

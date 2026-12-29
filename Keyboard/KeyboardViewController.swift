@@ -176,6 +176,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         Self.links.load(UserDefaults.standard.data(forKey: Self.linksKey))
         settings = KeyboardSettings.load()
         if hasFullAccess { receiveFromApp() }
+        composer.dictionary = UserDictionary.load()
         composer.predictsNext = settings.predictsNext
         backgroundRetryDelay = Self.firstBackgroundRetry
         if engineState != Self.preparing { showBackground() }
@@ -235,7 +236,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     /// アプリがクリップボードに置いたものを受け取る。フルアクセスがないと読めない。
     private func receiveFromApp() {
         let clipboard = UIPasteboard.general
-        let types = [BoardImageStore.packageType, KeyboardSettings.packageType, KeyboardSettings.forgetType]
+        let types = [BoardImageStore.packageType, KeyboardSettings.packageType, KeyboardSettings.forgetType, UserDictionary.packageType]
         guard types.contains(where: { clipboard.contains(pasteboardTypes: [$0]) }) else { return }
         BackgroundView.receive()
         if let data = clipboard.data(forPasteboardType: KeyboardSettings.packageType),
@@ -246,6 +247,12 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         if clipboard.data(forPasteboardType: KeyboardSettings.forgetType) != nil {
             Self.memory.clear()
             Self.links.clear()
+        }
+        if let data = clipboard.data(forPasteboardType: UserDictionary.packageType),
+           let next = try? JSONDecoder().decode(UserDictionary.self, from: data) {
+            let kept = Set(next.words)
+            Self.memory.forget(UserDictionary.load().words.filter { !kept.contains($0) })
+            next.save()
         }
         clipboard.items = [] // 同じものを読み直さない
     }

@@ -1138,6 +1138,62 @@ final class ComposerTests {
         #expect(requests.last?.context == String(repeating: "あ", count: 38) + "です")
     }
 
+    // MARK: - ユーザー辞書
+
+    private func register(_ words: [(String, String)], _ composer: Composer) {
+        for (reading, text) in words { composer.dictionary.add(.init(reading: reading, text: text)!) }
+    }
+
+    @Test func registeredWordIsSecondUntilChosen() {
+        let composer = makeComposer()
+        register([("にほん", "二本松"), ("にほん", "にほん")], composer)
+        type("にほん", composer)
+        #expect(field.marked == "日本")
+        #expect(composer.candidates == ["日本", "にほん", "二本松", "二本", "ニホン"])
+        composer.choose(2)
+        #expect(field.text == "二本松")
+        type("にほん", composer)
+        #expect(Array(composer.candidates.prefix(3)) == ["二本松", "にほん", "日本"])
+        #expect(field.marked == "二本松")
+    }
+
+    @Test func spaceVisitsRegisteredWordsAndSkipsPredictions() {
+        let composer = makeComposer()
+        memory.learn("にほんご", as: "日本語", insteadOf: "二本後")
+        register([("にほん", "二本松"), ("にほんばし", "日本橋")], composer)
+        type("にほん", composer)
+        #expect(composer.candidates == ["日本", "二本松", "日本橋", "日本語", "二本", "にほん", "ニホン"])
+        composer.space()
+        #expect(field.marked == "二本松")
+        composer.space()
+        #expect(field.marked == "二本")
+        composer.commit()
+        type("にほん", composer)
+        composer.choose(composer.candidates.firstIndex(of: "日本橋")!)
+        #expect(field.text == "二本日本橋")
+        #expect(memory.entries.last { $0.text == "日本橋" }?.reading == "にほんばし")
+    }
+
+    @Test func registeredWordWorksBeforeTheConverterIsReady() {
+        isReady = false
+        let composer = makeComposer()
+        register([("めあど", "a@example.com")], composer)
+        type("めあど", composer, answer: false)
+        composer.settle()
+        #expect(composer.candidates == ["めあど", "a@example.com", "メアド"])
+        composer.choose(1)
+        #expect(field.text == "a@example.com")
+    }
+
+    @Test func registeredWordIsOfferedForItsClause() {
+        let composer = makeComposer()
+        register([("がっ", "合")], composer)
+        type("がっこう", composer)
+        composer.moveClause(by: -1)
+        while composer.clause != 0 { composer.moveClause(by: -1) }
+        #expect(Array(composer.choices.prefix(3)) == ["<がっ>", "合", "別"])
+    }
+
     // MARK: - 続きの予測
 
     private func say(_ reading: String, _ composer: Composer) {

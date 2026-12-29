@@ -24,7 +24,7 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 Section("使い方") {
-                    Text("設定 → 一般 → キーボード → キーボード → 新しいキーボードを追加 で「テナリフリック」を選びます。フルアクセスは、背景画像と、下の「キーボードの設定」を使うときだけ要ります。")
+                    Text("設定 → 一般 → キーボード → キーボード → 新しいキーボードを追加 で「テナリフリック」を選びます。フルアクセスは、ユーザー辞書、背景画像、下の「キーボードの設定」を使うときだけ要ります。")
                     Button("設定を開く") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
@@ -38,6 +38,9 @@ struct ContentView: View {
                             }
                         }
                     Button("文字を消す") { text = "" }
+                }
+                Section {
+                    NavigationLink("ユーザー辞書") { UserDictionaryView() }
                 }
                 BoardImageSection(settings: image)
                 KeyboardSettingsSection()

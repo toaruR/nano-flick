@@ -105,6 +105,9 @@ public final class Composer {
         didSet { if !predictsNext { breakChain() } }
     }
 
+    /// 利用者が登録した語。
+    public var dictionary = UserDictionary()
+
     /// 候補の帯に出すもの。文節を直している間は、その文節の候補。
     public var choices: [String] { !isComposing ? (completions.isEmpty ? continuations.map(\.text) : completions) : readingCaret != nil ? [] : clause == nil ? candidates : clauseOptions }
     public var chosen: Int? {
@@ -136,8 +139,10 @@ public final class Composer {
     private var plain = ""
     /// 候補のうち、変換エンジンが返した数。
     private var converted = 0
-    /// 読みの途中で出した、前に使った語。候補の 2 番目から並べる。
+    /// 読みの途中で出した、登録した語と前に使った語。候補の `firstPrediction` 番目から並べる。
     private var predictions: [ConversionMemory.Prediction] = []
+    /// 最初の変換と、読みを打ち終えた登録語の後ろ。
+    private var firstPrediction = 1
     /// 変換を待っている間に、前の読みの候補を選んだ。
     private var isStaleChoice = false
     private var hasAll = false
@@ -356,7 +361,7 @@ public final class Composer {
         }
         // 「変換」は打った分だけを変換する。まだ打っていない字を含む予測は飛ばし、タップでだけ選ぶ
         let next = ((selected ?? 0) + 1) % candidates.count
-        select(next == 1 ? (1 + predictions.count) % candidates.count : next)
+        select(next == firstPrediction ? (next + predictions.count) % candidates.count : next)
     }
 
     /// 文節を直していれば、その文節までを確定し、残りは未確定のまま続ける。
@@ -540,6 +545,9 @@ public final class Composer {
             clauseOptions.removeAll { $0 == known }
             clauseOptions.insert(known, at: clauseOptions.firstIndex(of: clauses[index].text)! + 1)
         }
+        let registered = dictionary.texts(for: kana).filter { $0 != clauses[index].text }
+        clauseOptions.removeAll(where: registered.contains)
+        clauseOptions.insert(contentsOf: registered, at: clauseOptions.firstIndex(of: clauses[index].text)! + 1)
         clauseOptions += extras(kana, clauseOptions).filter { !clauseOptions.contains($0) }
         showClauses()
     }
@@ -795,8 +803,8 @@ public final class Composer {
             breakChain()
             return nil
         }
-        if selected > 0, selected <= predictions.count {
-            let prediction = predictions[selected - 1]
+        if predictions.indices.contains(selected - firstPrediction) {
+            let prediction = predictions[selected - firstPrediction]
             memory.use(prediction.entry)
             return use(prediction.reading, as: prediction.text, isRemembered: false)
         }
@@ -1032,17 +1040,23 @@ public final class Composer {
         let kana = String(reading)
         var seen = Set<String>()
         hasAll = false
-        let results = recalling(results, kana).filter { !$0.isEmpty && seen.insert($0).inserted }
+        var recalled = recalling(results, kana).filter { !$0.isEmpty }
+        // 短い読みで登録した長い語が勝手に入らないよう、選んで覚えるまでは 2 番目に置く
+        let registered = dictionary.texts(for: kana)
+        if !registered.isEmpty { recalled = [recalled.first ?? kana] + registered + recalled.dropFirst() }
+        let results = recalled.filter { seen.insert($0).inserted }
+        firstPrediction = 1 + registered.filter { $0 != results[0] }.count
         converted = results.count
         let first = results + [kana, Kana.katakana(kana)].filter { seen.insert($0).inserted }
         // 名指しで探している漢字と顔文字は、最初の変換のすぐ後ろに置く
         let asked = (lookup?.kanji(byRadicals: kana) ?? []) + (kana == "かおもじ" ? lookup?.kaomoji(kana) ?? [] : [])
         let found = asked.filter { seen.insert($0).inserted }
         candidates = first + extras(kana, results).filter { seen.insert($0).inserted }
-        candidates.insert(contentsOf: found, at: 1)
+        candidates.insert(contentsOf: found, at: firstPrediction)
         if !results.isEmpty { converted += found.count }
-        predictions = results.isEmpty ? [] : (memory?.predictions(for: kana, converted: results[0]) ?? []).filter { !candidates.contains($0.text) }
-        candidates.insert(contentsOf: predictions.map(\.text), at: 1)
+        predictions = results.isEmpty ? [] : (dictionary.predictions(for: kana, converted: results[0])
+            + (memory?.predictions(for: kana, converted: results[0]) ?? [])).filter { seen.insert($0.text).inserted }
+        candidates.insert(contentsOf: predictions.map(\.text), at: firstPrediction)
         converted += predictions.count
         if showing, shown != candidates[0] { show(candidates[0]) } else { shown = candidates[0] }
         onUpdate?()
@@ -1073,6 +1087,7 @@ public final class Composer {
         candidates = []
         converted = 0
         predictions = []
+        firstPrediction = 1
         isStaleChoice = false
         plain = ""
         hasAll = false
