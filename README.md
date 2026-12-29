@@ -7,6 +7,9 @@ iPhone 用（iOS 26 以上）の 12 キーフリックキーボード。変換�
 <table><tr>
 <td width="50%"><img src="docs/assets/board-shaping.gif" alt="四隅と四辺を引いて盤面を変形し、左の列のキーを枠の外へ動かす様子"></td>
 <td width="50%"><img src="docs/assets/board-shaped.png" alt="変形したあとの盤面"></td>
+</tr><tr>
+<td width="50%"><img src="docs/assets/erase-slide.gif" alt="⌫ を押したまま左へ滑らせて消す範囲を選び、指を離してまとめて消す様子"></td>
+<td width="50%"><img src="docs/assets/erase-slide.png" alt="⌫ を滑らせている間の盤面。消える文字に取り消し線が付く"></td>
 </tr></table>
 
 コードの中の名前、バンドル ID、`.ipa` のファイル名は、開発時の名前 `NanoFlick` のままにしている。
