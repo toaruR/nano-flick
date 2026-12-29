@@ -13,15 +13,12 @@ final class CandidateBar: UIView {
     var onReadingCaret: ((Int) -> Void)?
     /// すべての候補の一覧を開く、または閉じる。
     var onExpand: (() -> Void)?
-    /// 状態の表示を 2 回続けてたたいた。
-    var onReport: (() -> Void)?
     let list = CandidateList(isGrid: false)
 
     private let meaning = UILabel()
     private let status = UILabel()
     private let slots = UISegmentedControl(items: (1...ShapeSlots.count).map { "\($0)" })
     private let reading = ReadingStrip()
-    private let report = UIButton(type: .custom)
     private let adjust = UIButton(type: .system)
     private let dismiss = UIButton(type: .system)
     private let expand = UIButton(type: .system)
@@ -40,7 +37,6 @@ final class CandidateBar: UIView {
         dismiss.addAction(UIAction { [weak self] _ in self?.onDismiss?() }, for: .touchUpInside)
         expand.tintColor = .secondaryLabel
         expand.addAction(UIAction { [weak self] _ in self?.onExpand?() }, for: .touchUpInside)
-        report.addAction(UIAction { [weak self] _ in self?.onReport?() }, for: .touchDownRepeat)
         reading.onCaret = { [weak self] in self?.onReadingCaret?($0) }
         slots.accessibilityLabel = "盤面の配列"
         // 打つ間ずっと見えるので、選んでいる番号も白く浮かせず、薄い塗りと字の濃さだけで示す
@@ -51,7 +47,7 @@ final class CandidateBar: UIView {
             guard let self else { return }
             self.onSlot?(self.slots.selectedSegmentIndex)
         }, for: .valueChanged)
-        for part in [list, reading, meaning, status, report, slots, dismiss, adjust, expand] { addSubview(part) }
+        for part in [list, reading, meaning, status, slots, dismiss, adjust, expand] { addSubview(part) }
     }
 
     @available(*, unavailable)
@@ -65,7 +61,6 @@ final class CandidateBar: UIView {
         list.show(state)
         meaning.text = isEmpty || isExpanded ? nil : text
         status.isHidden = !isEmpty
-        report.isHidden = !isEmpty
         status.text = statusText
         adjust.isHidden = !((isEmpty || isPredictingNext) && canAdjust)
         dismiss.isHidden = adjust.isHidden
@@ -88,7 +83,6 @@ final class CandidateBar: UIView {
         expand.frame = CGRect(x: bounds.width - 40, y: 0, width: 40, height: bounds.height)
         slots.frame = CGRect(x: 6, y: 6, width: 108, height: bounds.height - 12)
         status.frame = CGRect(x: 122, y: 0, width: max(0, bounds.width - 122 - 100), height: bounds.height)
-        report.frame = status.frame
         dismiss.frame = CGRect(x: bounds.width - 96, y: 0, width: 48, height: bounds.height)
         adjust.frame = CGRect(x: bounds.width - 48, y: 0, width: 48, height: bounds.height)
     }

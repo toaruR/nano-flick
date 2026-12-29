@@ -18,7 +18,7 @@ struct ContentView: View {
 
     @State private var text = ""
     @StateObject private var image = BoardImageSettings()
-    @FocusState private var isTyping: Bool
+    @State private var isTyping = false
 
     var body: some View {
         NavigationStack {
@@ -30,8 +30,13 @@ struct ContentView: View {
                     }
                 }
                 Section("ためし打ち") {
-                    TextField("ここに入力", text: $text, axis: .vertical).lineLimit(4...10).focused($isTyping)
-                        .accessibilityIdentifier("try")
+                    TryField(text: $text, isTyping: $isTyping)
+                        .frame(height: 110)
+                        .overlay(alignment: .topLeading) {
+                            if text.isEmpty {
+                                Text(TryField.placeholder).foregroundStyle(.tertiary).allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
                     Button("文字を消す") { text = "" }
                 }
                 BoardImageSection(settings: image)

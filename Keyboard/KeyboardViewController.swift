@@ -50,8 +50,6 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var engineState = KeyboardViewController.preparing
     private var height: NSLayoutConstraint?
     private var watch: Timer?
-    private var trace = FieldTrace()
-    private var isRestoring = false
     private var settings = KeyboardSettings.load()
     private lazy var haptics = UIImpactFeedbackGenerator(style: .light)
     /// 「移動」で引き始めたときの、指の位置と形。
@@ -60,7 +58,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private lazy var composer: Composer = Composer(target: self, converter: .init(
         start: { [weak self] request in
             Self.engine.convert(id: request.id, context: request.context, reading: request.reading) { results in
-                DispatchQueue.main.async { self?.composer.receive(results, for: request.id) }
+                DispatchQueue.main.async {
+                    guard let composer = self?.composer else { return }
+                    composer.whenQuiet { composer.receive(results, for: request.id) }
+                }
             }
         },
         wait: { Self.engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
@@ -83,19 +84,19 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         board.onAction = { [weak self] in self?.perform($0) }
         board.onPress = { [weak self] in self?.giveFeedback() }
         board.onSlide = { [weak self] steps in
-            self?.composer.moveClause(by: steps)
-            self?.refresh()
+            self?.composer.whenQuiet {
+                self?.composer.moveClause(by: steps)
+                self?.refresh()
+            }
         }
         connectAdjusting()
-        bar.onReport = { [weak self] in
-            guard let self, self.settings.showsStatus, !self.composer.isComposing else { return }
-            self.textDocumentProxy.insertText(self.trace.report)
-        }
         for list in [bar.list, panel.list] {
             list.onChoose = { [weak self] index in
-                self?.isExpanded = false
-                self?.composer.choose(index)
-                self?.refresh()
+                self?.composer.whenQuiet {
+                    self?.isExpanded = false
+                    self?.composer.choose(index)
+                    self?.refresh()
+                }
             }
             list.onTurn = { [weak self] pages in
                 self?.candidates.pages.turn(by: pages)
@@ -159,9 +160,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.composer.dropIfLost() else { return }
-                self.isRestoring = true
                 self.composer.restoreReading()
-                self.isRestoring = false
                 self.composer.releaseMark()
             }
         }
@@ -321,7 +320,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     // MARK: - 入力
 
-    private func perform(_ action: KeyAction) {
+    private func perform(_ action: KeyAction) { composer.whenQuiet { [weak self] in self?.performNow(action) } }
+
+    private func performNow(_ action: KeyAction) {
         switch action {
         case .kana(let c): composer.type(c)
         case .text(let text):  composer.insertDirectly(letterCase.apply(to: text))
@@ -382,7 +383,6 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        trace.add(hasText ? "変化 文字あり 前" : "変化 文字なし 前", textBefore)
         composer.dropIfLost(isNotified: true)
         refresh()
     }
@@ -515,7 +515,6 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     var hasText: Bool { textDocumentProxy.hasText }
 
     func setMarked(_ text: String, caret: Int) {
-        if !isRestoring { trace.add("未確定", text) }
         textDocumentProxy.setMarkedText(text, selectedRange: NSRange(location: caret, length: 0))
     }
 
@@ -527,23 +526,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset < 0 ? -max(1, count) : max(1, count))
     }
 
-    func insert(_ text: String) {
-        trace.add("確定", text)
-        textDocumentProxy.insertText(text)
-        guard text.count > 1 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self else { return }
-            self.trace.add(self.textBefore.hasSuffix(text + text) ? "二重 前" : "確認 前", self.textBefore)
-        }
-    }
+    func insert(_ text: String) { textDocumentProxy.insertText(text) }
 
-    func deleteBackward() {
-        trace.add("削除")
-        textDocumentProxy.deleteBackward()
-    }
+    func deleteBackward() { textDocumentProxy.deleteBackward() }
 
-    func unmark() {
-        trace.add("終了")
-        textDocumentProxy.unmarkText()
-    }
+    func unmark() { textDocumentProxy.unmarkText() }
 }

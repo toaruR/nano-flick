@@ -604,6 +604,38 @@ final class ComposerTests {
         #expect(field.log == ["insert 日本 ", "delete"] && field.text == "日本" && composer.isComposing)
     }
 
+    /// 印を外す書き込みや空白を消す書き込みの直後に書くと、iOS が消した文字を戻すことがある。間を空け、打った順に行う。
+    @Test(arguments: [0, 1]) func keysRightAfterTheRewriteWaitInOrder(steps: Int) {
+        let composer = makeComposer()
+        composer.whenQuiet { composer.type("に") }
+        #expect(field.marked == "に") // ふだんは待たない
+        type("ほ", composer)
+        clock += 1
+        composer.releaseMark()
+        for _ in 0..<steps { runNext() }
+        field.log = []
+        clock += 0.005
+        composer.whenQuiet { composer.type("ん") }
+        clock += 0.01
+        composer.whenQuiet { composer.enter() }
+        #expect(field.log == [] && composer.isComposing)
+        clock += 0.03
+        waiting.removeLast()()
+        #expect(field.text == "日本" && field.marked == "" && !composer.isComposing)
+        while !waiting.isEmpty { runNext() }
+        #expect(field.text == "日本")
+    }
+
+    @Test func keysWellAfterTheRewriteDoNotWait() {
+        let composer = makeComposer()
+        type("にほ", composer)
+        clock += 1
+        composer.releaseMark()
+        clock += Composer.quietTime + 0.001
+        composer.whenQuiet { composer.type("ん") }
+        #expect(field.text == "" && field.marked == "二歩ん")
+    }
+
     /// iOS 27 は、未確定をたたくと知らせずに表示を消す。
     @Test func compositionThatVanishedComesBack() {
         field.hidesMarked = true

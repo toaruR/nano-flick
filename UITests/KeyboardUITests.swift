@@ -93,9 +93,7 @@ final class KeyboardUITests: XCTestCase {
         XCTAssertEqual(text, converted)
     }
 
-    /// 確定した直後は、アプリが空にしても文字が残る (0.0.15 からある)。空白を足してから空にする。
     private func clear() {
-        press("空白")
         app.buttons["文字を消す"].tap()
         pause(0.8)
         XCTAssertEqual(text, "")

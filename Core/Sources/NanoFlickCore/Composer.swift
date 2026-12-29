@@ -80,6 +80,8 @@ public final class Composer {
     static let releaseTime = 0.4
     /// 印を外したあと、空白を入れるまでと、消すまでの秒数。
     static let cleanTime = 0.05
+    /// 印を外す書き込みと空白を消す書き込みのあと、次に書くまで空ける秒数。
+    static let quietTime = 0.04
 
     public private(set) var reading: [Character] = []
     public private(set) var candidates: [String] = []
@@ -166,6 +168,10 @@ public final class Composer {
     private var isCleaning = false
     /// 名残を消すための空白が、`loose` のすぐ後ろにある。
     private var hasPad = false
+    /// 印を外す書き込みか、空白を消す書き込みをした時刻。
+    private var looseEdit = -Double.infinity
+    /// 書き込みの間を空けるために待たせている操作。
+    private var held: [@MainActor () -> Void] = []
     private let after: (Double, @escaping @MainActor () -> Void) -> Void
     /// この欄からは、置いた文字を読み取れない。
     private var cannotRelease = false
@@ -608,6 +614,7 @@ public final class Composer {
         loose = shown
         (isCleaning, hasPad) = (true, true)
         lastEdit = now()
+        looseEdit = lastEdit
         let id = requestId, context = target.textBefore
         after(Self.cleanTime) { [weak self] in
             guard let self, isCleaning, requestId == id, !dropIfLost() else { return }
@@ -621,6 +628,27 @@ public final class Composer {
             removePad()
             isCleaning = false
             lastEdit = now()
+            looseEdit = lastEdit
+        }
+    }
+
+    /// キーの操作と変換の結果は、これを通す。ふだんはすぐ行う。
+    ///
+    /// 印を外す書き込みから約 0.01 秒以内に次を書くと、iOS 27 は消したはずの文字を戻し、「店 田中」のように残ることがある。
+    /// そのとき `textBefore` は正しいままなので、あとからは気づけない。間を空けてから、打った順に行う。
+    public func whenQuiet(_ work: @escaping @MainActor () -> Void) {
+        let left = loose == nil ? 0 : looseEdit + Self.quietTime - now()
+        guard left > 0 || !held.isEmpty else {
+            work()
+            return
+        }
+        held.append(work)
+        guard held.count == 1 else { return }
+        after(left) { [weak self] in
+            guard let self else { return }
+            let works = held
+            held = []
+            for work in works { work() }
         }
     }
 
