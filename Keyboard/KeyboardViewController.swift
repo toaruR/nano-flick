@@ -37,6 +37,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private var candidates = CandidateState()
     private var isExpanded = false
     private let background = BackgroundView()
+    /// メモリが足りずに出せなかった背景画像を、あとで出し直す。
+    private var backgroundRetry: Timer?
+    private var backgroundRetryDelay = KeyboardViewController.firstBackgroundRetry
+    private static let firstBackgroundRetry: TimeInterval = 1
     private var layout = LayoutId.kana
     private var letterCase = LetterCase()
 
@@ -173,6 +177,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         settings = KeyboardSettings.load()
         if hasFullAccess { receiveFromApp() }
         composer.predictsNext = settings.predictsNext
+        backgroundRetryDelay = Self.firstBackgroundRetry
         if engineState != Self.preparing { showBackground() }
         updateHeight()
         refresh()
@@ -196,6 +201,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         isExpanded = false
         closeSymbols()
         stopAdjusting()
+        backgroundRetry?.invalidate()
+        backgroundRetry = nil
         background.clear()
     }
 
@@ -220,6 +227,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         Self.engine.releaseCaches()
         closeSymbols()
         background.clear()
+        colorBars()
+        retryBackgroundLater()
         refresh()
     }
 
@@ -257,12 +266,36 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         shape = loadShape()
         selectedSlot = nil
         undoStack = []
+        // 手放したあとなら、空きが戻るのを待って出し直す (retryBackgroundLater)
         if background.keyOpacity != nil { showBackground() }
         refresh()
     }
 
     private func showBackground() {
         background.show(landscape: isLandscape, availableBytes: NanoEngine.memory.left)
+        colorBars()
+        if background.isShort { retryBackgroundLater() }
+    }
+
+    /// 間隔を倍に延ばしながら試す。出すたびにメモリ不足の知らせが来るときに、点滅させないため。
+    private func retryBackgroundLater() {
+        backgroundRetry?.invalidate()
+        let timer = Timer(timeInterval: backgroundRetryDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.backgroundRetry = nil
+                // モデルを読んでいる間は、読み終えたときに出す
+                guard self.watch != nil, self.engineState != Self.preparing else { return }
+                self.showBackground()
+                self.refresh()
+            }
+        }
+        backgroundRetryDelay = min(30, backgroundRetryDelay * 2)
+        RunLoop.main.add(timer, forMode: .common)
+        backgroundRetry = timer
+    }
+
+    private func colorBars() {
         let hasImage = background.keyOpacity != nil
         // 帯の文字が画像に埋もれないように、文字のキーと同じ色を敷く
         let color: UIColor = hasImage ? UIColor {

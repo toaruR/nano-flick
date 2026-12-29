@@ -7,6 +7,8 @@ import UIKit
 final class BackgroundView: UIView {
     /// 画像を出しているときのキーの濃さ。出していなければ nil。
     private(set) var keyOpacity: Double?
+    /// 画像は選ばれているのに、メモリが足りずに出せなかった。
+    private(set) var isShort = false
 
     private let picture = UIImageView()
     private let veil = UIView()
@@ -37,7 +39,10 @@ final class BackgroundView: UIView {
             return
         }
         clear() // 2 枚を同時に持たない
-        guard let loaded = BoardImageStore.own.load(style, landscape: landscape, availableBytes: availableBytes) else { return }
+        guard let loaded = BoardImageStore.own.load(style, landscape: landscape, availableBytes: availableBytes) else {
+            isShort = true
+            return
+        }
         picture.image = UIImage(cgImage: loaded.image)
         shown = (style, landscape)
         keyOpacity = style.keyOpacity
@@ -48,6 +53,7 @@ final class BackgroundView: UIView {
         picture.image = nil
         shown = nil
         keyOpacity = nil
+        isShort = false
         isHidden = true
     }
 
