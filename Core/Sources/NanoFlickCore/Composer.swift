@@ -281,7 +281,12 @@ public final class Composer {
             onUpdate?()
             return
         }
-        reading.removeLast()
+        shortenReading(by: 1)
+    }
+
+    /// 読みを末尾から消して変換し直す。すべて消したら、未確定を終わらせる。
+    private func shortenReading(by count: Int) {
+        reading.removeLast(count)
         guard isComposing else {
             let before = context, wasLoose = loose != nil
             takeBack()
@@ -292,6 +297,36 @@ public final class Composer {
             return
         }
         replaceReading()
+    }
+
+    /// ⌫ を滑らせて消せる文。未確定の間は、カーソルより前の読み。
+    public var erasable: String {
+        isComposing ? String(reading.prefix(readingCaret ?? reading.count)) : currentText()
+    }
+
+    /// `erasable` の末尾にある `text` をまとめて消す。選んでいる間に欄が変わり、末尾が違っていたら何もしない。
+    public func erase(_ text: String) {
+        dropIfLost()
+        let before = erasable, count = text.count
+        guard count > 0, before.hasSuffix(text) else { return }
+        guard isComposing else {
+            setWord(String(word.dropLast(count)))
+            for _ in 0..<count {
+                target.deleteBackward()
+                shrinkTrail()
+            }
+            edited(context: String(before.dropLast(count)))
+            return
+        }
+        if let caret = readingCaret, count < reading.count {
+            reading.removeSubrange(caret - count..<caret)
+            showReading(caret: caret - count)
+            return
+        }
+        // 候補選びや文節の直しをしていたら、やめて変換し直す
+        selected = nil
+        leaveClauses()
+        shortenReading(by: count)
     }
 
     public func space() {

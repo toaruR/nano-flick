@@ -326,6 +326,81 @@ final class ComposerTests {
         #expect(!composer.isComposing)
     }
 
+    @Test func eraseRemovesTheChosenEndOfTheField() {
+        let composer = makeComposer()
+        field.text = "金曜に会う👨‍👩‍👧"
+        #expect(composer.erasable == field.text)
+        composer.erase("会う👨‍👩‍👧")
+        #expect(field.text == "金曜に")
+        #expect(composer.erasable == "金曜に")
+        composer.erase("")
+        #expect(field.text == "金曜に")
+    }
+
+    @Test func eraseDoesNothingWhenTheFieldHasChanged() {
+        let composer = makeComposer()
+        field.text = "送った文"
+        field.tap(2) // 選んでいる間にカーソルが動いた
+        composer.erase("文")
+        #expect(field.text == "送っ" && field.after == "た文")
+        field = FakeField()
+        let other = makeComposer()
+        other.erase("文") // 送信で空になった
+        #expect(field.log.isEmpty)
+    }
+
+    @Test func eraseShortensTheReadingWhileComposing() {
+        let composer = makeComposer()
+        field.text = "前"
+        type("わたしは", composer)
+        #expect(composer.erasable == "わたしは")
+        composer.erase("は")
+        #expect(field.text == "前" && field.marked == "私")
+        type("は", composer)
+        composer.space() // 候補を選んでいても、読みから消す
+        composer.erase("しは")
+        #expect(composer.selected == nil && String(composer.reading) == "わた")
+        composer.erase("わた")
+        #expect(field.text == "前" && field.marked == "" && !composer.isComposing)
+        #expect(composer.erasable == "前")
+    }
+
+    @Test func eraseLeavesClauses() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.moveClause(by: -1)
+        composer.erase("ん")
+        #expect(field.marked == "二歩" && composer.clause == nil && !editor.isOpen)
+    }
+
+    @Test func eraseWhileCorrectingTheReadingStopsAtTheCaret() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.editReading()
+        composer.placeReadingCaret(2)
+        #expect(composer.erasable == "にほ")
+        composer.erase("ほ")
+        #expect(field.marked == "にん" && composer.readingCaret == 1)
+        composer.placeReadingCaret(2)
+        composer.erase("にん")
+        #expect(field.marked == "" && !composer.isComposing)
+    }
+
+    @Test func eraseAfterTheMarkIsReleasedLeavesNothingBehind() {
+        for steps in 0...1 {
+            field = FakeField()
+            field.text = "前"
+            waiting = []
+            let composer = makeComposer()
+            type("にほん", composer)
+            clock += 1
+            composer.releaseMark()
+            for _ in 0..<steps { runNext() }
+            composer.erase("ほん")
+            #expect(field.text == "前" && field.marked == "<に>")
+        }
+    }
+
     @Test func modifyKeyChangesTheReadingInOneStep() {
         let composer = makeComposer()
         type("か", composer)

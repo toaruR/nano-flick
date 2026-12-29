@@ -30,11 +30,8 @@ enum BoardEditTarget {
 
 private extension FlickKey {
     /// 触れた瞬間に働き、押し続けると繰り返すキー。
-    var repeats: Bool {
-        switch action {
-        case .delete, .moveCursor: true
-        default: false
-        }
+    var actsOnTouch: Bool {
+        if case .moveCursor = action { true } else { false }
     }
 }
 
@@ -305,6 +302,10 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     var onPress: (() -> Void)?
     /// 「変換」を押したまま左右に動かした (右が正)。
     var onSlide: ((Int) -> Void)?
+    /// ⌫ を滑らせて、消す文字数を選んでいる。
+    var onErase: ((Int) -> Void)?
+    /// ⌫ を滑らせ終えた。選んだ分を消すなら true、取り消しなら false。
+    var onEraseEnded: ((Bool) -> Void)?
     var onSelect: ((String?) -> Void)?
     var onEditBegan: (() -> Void)?
     var onEditChanged: ((BoardShape) -> Void)?
@@ -317,6 +318,10 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         var direction = FlickDirection.center
         /// 空白キーを滑らせているときの、次に数え始める位置。
         var slide: CGFloat?
+        /// ⌫ を滑らせているときの幅の数え方と、選んでいる文字数。
+        var erase: (slide: EraseSlide, count: Int)?
+        /// 押し続けて、くり返しが始まった。
+        var isRepeating = false
         var timer: Timer?
 
         init(key: FlickKey, start: CGPoint) {
@@ -352,6 +357,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     private var presses: [UITouch: Press] = [:]
     private var drag: Drag?
     private let handles = BoardHandlesView()
+    private let eraseTrack = EraseTrack()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -421,6 +427,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             let point = touch.location(in: self)
             if editTarget != nil {
                 if drag == nil { beginDrag(touch, at: point) }
+            } else if presses.values.contains(where: { $0.erase != nil }) {
+                continue // 消す範囲を選んでいる間に欄を変えると、範囲がずれる
             } else if let key = key(at: point) {
                 // 両手で速く打つと次の指が先に触れる。打った順に入るよう、前の指をここで確定する
                 finishEarlierPresses()
@@ -437,6 +445,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             } else if let press = presses[touch] {
                 if press.key.action == .space {
                     slideSpace(press, to: point.x)
+                } else if press.key.action == .delete {
+                    slideErase(press, to: point.x)
                 } else if !press.key.flicks.isEmpty {
                     press.direction = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
                     caps[press.key.slot]?.setPressed(press.direction)
@@ -458,7 +468,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             if drag?.touch === touch { endDrag() }
-            if let press = presses.removeValue(forKey: touch) { release(press) }
+            if let press = presses.removeValue(forKey: touch) { cancel(press) }
         }
     }
 
@@ -466,7 +476,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         if drag != nil { endDrag() }
         let active = presses.values
         presses = [:]
-        active.forEach(release)
+        active.forEach(cancel)
     }
 
     // MARK: - 入力
@@ -478,7 +488,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         onPress?()
         switch key.action {
         case .delete, .moveCursor:
-            onAction?(key.action)
+            // ⌫ は滑らせるかもしれないので、離すか、押し続けるまで待つ
+            if key.actsOnTouch { onAction?(key.action) }
             schedule(press, after: 0.45) { [weak self, weak press] in
                 guard let self, let press else { return }
                 self.repeatAction(press, count: 0)
@@ -492,8 +503,10 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         guard let press = presses.removeValue(forKey: touch) else { return }
         release(press)
         switch press.key.action {
-        case .delete, .moveCursor:
+        case .moveCursor:
             break
+        case .delete:
+            if press.erase != nil { onEraseEnded?(true) } else if !press.isRepeating { onAction?(.delete) }
         case .space:
             if press.slide == nil { onAction?(.space) }
         case .kana, .text, .modifyKana:
@@ -506,7 +519,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     }
 
     private func finishEarlierPresses() {
-        for (touch, press) in presses where !press.key.repeats && press.slide == nil {
+        for (touch, press) in presses
+            where !press.key.actsOnTouch && !press.isRepeating && press.slide == nil && press.erase == nil {
             finishPress(touch, at: touch.location(in: self))
         }
     }
@@ -515,9 +529,17 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         press.timer?.invalidate()
         press.timer = nil
         caps[press.key.slot]?.setPressed(nil)
+        if press.erase != nil { eraseTrack.removeFromSuperview() }
+    }
+
+    /// 働かせずに終える。
+    private func cancel(_ press: Press) {
+        release(press)
+        if press.erase != nil { onEraseEnded?(false) }
     }
 
     private func repeatAction(_ press: Press, count: Int) {
+        press.isRepeating = true
         onAction?(press.key.action)
         schedule(press, after: count < 12 ? 0.09 : 0.045) { [weak self, weak press] in
             guard let self, let press else { return }
@@ -543,6 +565,23 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         guard steps != 0 else { return }
         press.slide! += CGFloat(steps) * step
         onSlide?(steps)
+    }
+
+    /// 指の位置に合わせて、消す文字数を選ぶ。右へ戻すと減り、0 で離せば何も消さない。
+    private func slideErase(_ press: Press, to x: CGFloat) {
+        guard !press.isRepeating, let cap = caps[press.key.slot] else { return }
+        let slide = press.erase?.slide ?? EraseSlide(start: Double(press.start.x))
+        let count = slide.count(at: Double(x))
+        if press.erase == nil {
+            guard count > 0 else { return }
+            press.timer?.invalidate()
+            press.timer = nil
+            addSubview(eraseTrack)
+        }
+        let isChanged = press.erase?.count != count
+        press.erase = (slide, count)
+        eraseTrack.show(slide, key: cap.frame, x: x)
+        if isChanged { onErase?(count) }
     }
 
     // MARK: - 位置の調整
