@@ -41,52 +41,9 @@ private final class SymbolCell: UICollectionViewCell {
     }
 }
 
-/// 押している間、くり返し働くボタン。
-private final class RepeatButton: UIButton {
-    var onPress: (() -> Void)?
-    private var timer: Timer?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        addAction(UIAction { [weak self] _ in
-            self?.onPress?()
-            self?.schedule(after: 0.45)
-        }, for: .touchDown)
-        for event in [UIControl.Event.touchUpInside, .touchUpOutside, .touchCancel] {
-            addAction(UIAction { [weak self] _ in self?.stop() }, for: event)
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func willMove(toWindow newWindow: UIWindow?) {
-        super.willMove(toWindow: newWindow)
-        if newWindow == nil { stop() }
-    }
-
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-    }
-
-    private func schedule(after interval: TimeInterval) {
-        stop()
-        let next = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.onPress?()
-                self?.schedule(after: 0.08)
-            }
-        }
-        timer = next
-        RunLoop.main.add(next, forMode: .common)
-    }
-}
-
 /// 絵文字と顔文字の一覧。盤面の場所に出す。
 final class SymbolPanel: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     var onChoose: ((String) -> Void)?
-    var onDelete: (() -> Void)?
     var onClose: (() -> Void)?
 
     private let flow = UICollectionViewFlowLayout()
@@ -95,7 +52,6 @@ final class SymbolPanel: UIView, UICollectionViewDataSource, UICollectionViewDel
     /// 種類を選ぶ帯。
     private let tabs = CandidateList(isGrid: false)
     private let close = UIButton(type: .system)
-    private let delete = RepeatButton(frame: .zero)
     private var groups: [SymbolGroup] = []
     private var kind = SymbolKind.emoji
     private var current = 0
@@ -114,19 +70,13 @@ final class SymbolPanel: UIView, UICollectionViewDataSource, UICollectionViewDel
         close.titleLabel?.font = .systemFont(ofSize: 15)
         close.accessibilityLabel = "キーボードに戻る"
         close.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
-        delete.setImage(UIImage(systemName: "delete.left"), for: .normal)
-        delete.accessibilityLabel = "削除"
-        delete.onPress = { [weak self] in self?.onDelete?() }
-        for button in [close, delete] {
-            button.setTitleColor(.label, for: .normal)
-            button.tintColor = .label
-            button.backgroundColor = KeyColors.function
-            button.layer.cornerRadius = 8
-        }
+        close.setTitleColor(.label, for: .normal)
+        close.backgroundColor = KeyColors.function
+        close.layer.cornerRadius = 8
         tabs.onChoose = { [weak self] in self?.open($0) }
         emoji.onChoose = { [weak self] in self?.onChoose?($0) }
         emoji.onGroup = { [weak self] in self?.select($0) }
-        for part in [list, emoji, close, tabs, delete] as [UIView] { addSubview(part) }
+        for part in [list, emoji, tabs, close] as [UIView] { addSubview(part) }
         isHidden = true
     }
 
@@ -148,7 +98,6 @@ final class SymbolPanel: UIView, UICollectionViewDataSource, UICollectionViewDel
     func hide() {
         guard !isHidden else { return }
         isHidden = true
-        delete.stop()
         groups = []
         list.reloadData()
         // 変換と同時にメモリを使わないように、閉じるたびに手放す
@@ -214,8 +163,7 @@ final class SymbolPanel: UIView, UICollectionViewDataSource, UICollectionViewDel
             flow.invalidateLayout()
         }
         emoji.frame = area
-        close.frame = CGRect(x: 4, y: y, width: 62, height: bar)
-        delete.frame = CGRect(x: max(0, bounds.width - 56), y: y, width: 52, height: bar)
-        tabs.frame = CGRect(x: 70, y: y, width: max(0, bounds.width - 130), height: bar)
+        close.frame = CGRect(x: max(0, bounds.width - 66), y: y, width: 62, height: bar)
+        tabs.frame = CGRect(x: 4, y: y, width: max(0, bounds.width - 74), height: bar)
     }
 }

@@ -137,7 +137,6 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             self?.refresh()
         }
         symbols.onChoose = { [weak self] in self?.enterSymbol($0) }
-        symbols.onDelete = { [weak self] in self?.perform(.delete) }
         symbols.onClose = { [weak self] in
             self?.closeSymbols()
             self?.refresh()
@@ -336,7 +335,14 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
     }
 
+    /// アプリの、ユーザー辞書の読みを書く欄 (App/UserDictionaryView.swift)。
+    /// 欄の目印をキーボードに渡す方法がないので、ほかではまず使わない設定の組み合わせで見分ける。
+    private var isReadingField: Bool {
+        textDocumentProxy.keyboardType == .twitter && textDocumentProxy.autocorrectionType == .no && textDocumentProxy.returnKeyType == .done
+    }
+
     private func refresh() {
+        composer.convertsKana = !isReadingField
         let enter = switch textDocumentProxy.returnKeyType {
         case .go: "開く"
         case .search, .google, .yahoo: "検索"
@@ -386,6 +392,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private func perform(_ action: KeyAction) { composer.whenQuiet { [weak self] in self?.performNow(action) } }
 
     private func performNow(_ action: KeyAction) {
+        composer.convertsKana = !isReadingField
         switch action {
         case .kana(let c): composer.type(c)
         case .text(let text):  composer.insertDirectly(letterCase.apply(to: text))

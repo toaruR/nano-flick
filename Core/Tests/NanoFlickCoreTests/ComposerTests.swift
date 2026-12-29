@@ -1138,6 +1138,36 @@ final class ComposerTests {
         #expect(requests.last?.context == String(repeating: "あ", count: 38) + "です")
     }
 
+    // MARK: - 変換しない欄
+
+    @Test func kanaIsEnteredAsTypedInReadingFields() {
+        let composer = makeComposer()
+        composer.convertsKana = false
+        type("か", composer)
+        composer.modifyLast()
+        type("っこう", composer)
+        #expect(field.text == "がっこう" && field.marked.isEmpty && !composer.isComposing)
+        #expect(requests.isEmpty && composer.choices.isEmpty && memory.isEmpty)
+        composer.delete()
+        #expect(field.text == "がっこ")
+        composer.convertsKana = true
+        type("にほん", composer)
+        #expect(field.marked == "日本")
+    }
+
+    /// 入力欄の文脈は遅れて届くので、打った直後の濁点は自分の控えに付ける。
+    @Test func markGoesToTheLastKanaEvenIfTheFieldIsLate() {
+        let composer = makeComposer()
+        composer.convertsKana = false
+        type("たか", composer)
+        field.reportsEmpty = true
+        composer.modifyLast(.dakuten)
+        #expect(field.text == "たが")
+        composer.delete()
+        composer.modifyLast(.dakuten)
+        #expect(field.text == "だ")
+    }
+
     // MARK: - ユーザー辞書
 
     private func register(_ words: [(String, String)], _ composer: Composer) {
@@ -1526,6 +1556,23 @@ struct LayoutTests {
                 }
                 #expect(cells.count == 40)
             }
+        }
+    }
+
+    @Test func oneKeySwitchesLayouts() throws {
+        func key(_ slot: String, _ id: LayoutId, isComposing: Bool = false) throws -> FlickKey {
+            try #require(Layouts.keys(id, needsGlobe: true, isComposing: isComposing, enterLabel: "改行").first { $0.slot == slot })
+        }
+        let kana = try key("side0", .kana), number = try key("side0", .number), abc = try key("side0", .abc)
+        #expect([kana, number, abc].map(\.action) == [.switchLayout(.number), .switchLayout(.abc), .switchLayout(.kana)])
+        #expect([kana, number, abc].map(\.label) == ["数英", "ABC", "あいう"])
+        #expect(kana.flicks == [.left: .switchLayout(.number), .right: .switchLayout(.abc)])
+        #expect(number.flicks == [.up: .switchLayout(.kana), .right: .switchLayout(.abc)])
+        #expect(kana.preview(for: .right) == "ABC" && kana.preview(for: .up).isEmpty)
+        for isComposing in [false, true] {
+            let reading = try key("side1", .kana, isComposing: isComposing)
+            #expect(reading.action == .editReading && reading.isEnabled == isComposing)
+            #expect(try key("kaomoji", .kana, isComposing: isComposing).action == .symbols(.kaomoji))
         }
     }
 

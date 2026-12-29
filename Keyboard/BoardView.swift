@@ -85,6 +85,7 @@ private final class KeyCapView: UIView {
         self.letterCase = letterCase
         self.isSelected = isSelected
         accessibilityLabel = key.name
+        accessibilityTraits = key.isEnabled ? .keyboardKey : [.keyboardKey, .notEnabled]
         refresh()
     }
 
@@ -151,7 +152,7 @@ private final class KeyCapView: UIView {
         }
         let isCommit = key.action == .enter && key.label == "確定"
 
-        let foreground: UIColor = isCommit ? .white : .label
+        let foreground: UIColor = isCommit ? .white : key.isEnabled ? .label : .tertiaryLabel
         let symbol = symbolName
         icon.isHidden = symbol == nil
         label.isHidden = symbol != nil
@@ -509,7 +510,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             if press.erase != nil { onEraseEnded?(true) } else if !press.isRepeating { onAction?(.delete) }
         case .space:
             if press.slide == nil { onAction?(.space) }
-        case .kana, .text, .modifyKana:
+        case .kana, .text, .modifyKana, .switchLayout:
             let direction = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
             if let action = press.key.action(for: direction) { onAction?(action) }
         default:

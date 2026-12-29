@@ -105,6 +105,16 @@ public final class Composer {
         didSet { if !predictsNext { breakChain() } }
     }
 
+    /// false の間は、打ったかなをそのまま入れる。読みを書く欄で使う。
+    public var convertsKana = true {
+        didSet {
+            guard convertsKana != oldValue else { return }
+            if isComposing { abandon() }
+            committedContext = nil
+            breakChain()
+        }
+    }
+
     /// 利用者が登録した語。
     public var dictionary = UserDictionary()
 
@@ -207,6 +217,13 @@ public final class Composer {
             return
         }
         if selected != nil || clause != nil || reading.count >= Self.maxReading { commit() }
+        if !isComposing, !convertsKana {
+            // すぐ後の濁点や削除で使えるよう、書いたあとの文を控える
+            let before = currentText()
+            insertDirectly(String(c))
+            edited(context: before + String(c))
+            return
+        }
         if !isComposing {
             // 記号だけを変換しても意味がないので、文の途中でなければそのまま入れる
             guard Kana.isKana(c) else {
@@ -244,10 +261,11 @@ public final class Composer {
         }
         dropIfLost()
         guard isComposing else {
-            guard let last = target.textBefore.last, let next = modified(last) else { return }
+            let before = currentText()
+            guard let last = before.last, let next = modified(last) else { return }
             target.deleteBackward()
             target.insert(String(next))
-            edited(context: nil)
+            edited(context: before.dropLast() + String(next))
             breakChain()
             return
         }
@@ -266,8 +284,9 @@ public final class Composer {
         dropIfLost()
         guard isComposing else {
             setWord(String(word.dropLast()))
+            let before = convertsKana ? nil : currentText()
             target.deleteBackward()
-            edited(context: nil)
+            edited(context: before.map { String($0.dropLast()) })
             shrinkTrail()
             return
         }

@@ -4,6 +4,14 @@ import Foundation
 
 public enum LayoutId: String, Sendable, CaseIterable {
     case kana, abc, number
+
+    var label: String {
+        switch self {
+        case .kana: "あいう"
+        case .abc: "ABC"
+        case .number: "123"
+        }
+    }
 }
 
 public enum KeyAction: Sendable, Equatable {
@@ -56,15 +64,18 @@ public struct FlickKey: Sendable, Equatable {
     public let name: String
     public let action: KeyAction
     public let flicks: [FlickDirection: KeyAction]
+    /// false なら、今は押しても何も起きない。
+    public let isEnabled: Bool
 
     init(_ slot: String, _ column: Double, _ row: Int, columns: Double = 1, rows: Int = 1, _ label: String, _ action: KeyAction,
-         flicks: [FlickDirection: KeyAction] = [:], name: String? = nil) {
+         flicks: [FlickDirection: KeyAction] = [:], name: String? = nil, isEnabled: Bool = true) {
         self.slot = slot
         rect = BoardRect(column / 5, Double(row) / 4, columns / 5, Double(rows) / 4)
         self.label = label
         self.name = name ?? label
         self.action = action
         self.flicks = flicks
+        self.isEnabled = isEnabled
     }
 
     /// 割り当てのない方向は nil。
@@ -78,6 +89,7 @@ public struct FlickKey: Sendable, Equatable {
         case .kana(let c): String(c)
         case .text(let s): s
         case .markKana(let mark): String(mark.rawValue)
+        case .switchLayout(let id): id.label
         case .none: ""
         default: label
         }
@@ -137,20 +149,20 @@ public enum Layouts {
     ]
 
     public static func keys(_ id: LayoutId, needsGlobe: Bool, isComposing: Bool, enterLabel: String) -> [FlickKey] {
-        func toLayout(_ row: Int, _ target: LayoutId) -> FlickKey {
-            let (label, name) = switch target {
-            case .kana: ("あいう", "かな")
-            case .abc: ("ABC", "英字")
-            case .number: ("☆123", "数字と記号")
-            }
-            return FlickKey("side\(row)", 0, row, label, .switchLayout(target), name: name)
+        // タップで、かな、数字、英字の順に替わる。弾けば直接選べる
+        let (next, name): (LayoutId, String) = switch id {
+        case .kana: (.number, "数字と英字")
+        case .number: (.abc, "英字")
+        case .abc: (.kana, "かな")
         }
+        let direct: [FlickDirection: LayoutId] = [.left: .number, .right: .abc, .up: .kana]
         var keys = [
-            toLayout(0, id == .number ? .kana : .number),
-            toLayout(1, id == .abc ? .kana : .abc),
+            FlickKey("side0", 0, 0, id == .kana ? "数英" : next.label, .switchLayout(next),
+                     flicks: direct.filter { $0.value != id }.mapValues { .switchLayout($0) }, name: name),
+            FlickKey("side1", 0, 1, "読み", .editReading, name: "読みを直す", isEnabled: isComposing),
             FlickKey("side2", 0, 2, columns: needsGlobe ? 0.5 : 1, "☺", .symbols(.emoji), name: "絵文字"),
-            FlickKey("kaomoji", needsGlobe ? 0.5 : 0, needsGlobe ? 2 : 3, columns: needsGlobe ? 0.5 : 1, isComposing ? "読み" : "^_^",
-                     isComposing ? .editReading : .symbols(.kaomoji), name: isComposing ? "読みを直す" : "顔文字"),
+            FlickKey("kaomoji", needsGlobe ? 0.5 : 0, needsGlobe ? 2 : 3, columns: needsGlobe ? 0.5 : 1, "^_^",
+                     .symbols(.kaomoji), name: "顔文字"),
             FlickKey("delete", 4, 0, "⌫", .delete, name: "削除"),
             FlickKey("space", 4, 1, isComposing ? "変換" : "空白", .space),
             FlickKey("left", 4, 2, columns: 0.5, "←", .moveCursor(-1), name: "カーソルを左へ"),

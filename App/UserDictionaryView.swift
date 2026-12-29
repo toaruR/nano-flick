@@ -81,7 +81,10 @@ private struct WordEditor: View {
             Form {
                 Section {
                     TextField("語（例: 田中 太郎）", text: $text)
+                    // この組み合わせを見て、キーボードは変換を止める (KeyboardViewController.isReadingField)
                     TextField("読み（例: たなか）", text: $reading)
+                        .keyboardType(.twitter)
+                        .submitLabel(.done)
                 } footer: {
                     Text("読みは、ひらがなかカタカナで \(UserDictionary.maxReading) 文字まで。語は \(UserDictionary.maxText) 文字まで。")
                 }

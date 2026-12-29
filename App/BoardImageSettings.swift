@@ -137,7 +137,7 @@ struct BoardImageSection: View {
             .overlay { color(.veil(dark: dark)) }
             .overlay {
                 VStack(spacing: 6) {
-                    ForEach([["☆123", "あ", "か", "さ", "⌫"], ["ABC", "た", "な", "は", "空白"]], id: \.self) { row in
+                    ForEach([["数英", "あ", "か", "さ", "⌫"], ["読み", "た", "な", "は", "空白"]], id: \.self) { row in
                         HStack(spacing: 6) {
                             ForEach(row, id: \.self) { label in
                                 let isKana = label == row[1] || label == row[2] || label == row[3]
