@@ -25,7 +25,15 @@ final class FakeField: TextTarget {
         self.caret = caret
         log.append("mark \(text)")
     }
-    func moveCaret(by offset: Int) { log.append("move \(offset)") }
+    var textAfter: String { after }
+    /// カーソルの移動がまだ届いていない。
+    var isStuck = false
+    func moveCaret(by offset: Int) {
+        log.append("move \(offset)")
+        guard offset > 0, !isStuck else { return }
+        text += after.prefix(offset)
+        after = String(after.dropFirst(offset))
+    }
     func insert(_ text: String) { self.text += text; marked = ""; log.append("insert \(text)") }
     func deleteBackward() { if marked.isEmpty { _ = text.popLast() } else { marked.removeLast() }; log.append("delete") }
     func unmark() { text += marked; marked = ""; log.append("unmark") }
@@ -49,8 +57,11 @@ final class FakeEditor: ClauseEditing {
             return Clause(length: length, text: "<" + String(reading[at..<at + length]) + ">")
         }
     }
+    /// 決まった文節に分ける。
+    var fixed: [Clause]?
     func openClauses(_ request: ConversionRequest, shown: String) -> [Clause]? {
         isOpen = true
+        if let fixed { return fixed }
         reading = Array(request.reading)
         lengths = stride(from: 0, to: reading.count, by: 2).map { min(2, reading.count - $0) }
         return clauses()
@@ -783,7 +794,7 @@ final class ComposerTests {
         #expect(field.log.last == "unmark")
     }
 
-    @Test(arguments: [false, true]) func tappingTheCompositionCommitsItThere(hidesMarked: Bool) {
+    @Test(arguments: [false, true]) func tappingTheCompositionOpensTheReadingThere(hidesMarked: Bool) {
         field.hidesMarked = hidesMarked
         field.text = "前"
         let composer = makeComposer()
@@ -792,22 +803,114 @@ final class ComposerTests {
         #expect(field.marked == "私は") // 打った直後は外さない
         pause(composer)
         #expect(field.marked == "" && field.text == "前私は" && composer.isComposing)
+        field.after = "後"
         field.tap(2)
-        #expect(composer.dropIfLost()) // 待たずに気づく
-        #expect(!composer.isComposing)
-        #expect(field.text == "前私" && field.after == "は")
-        type("にほん", composer)
+        field.log = []
+        #expect(!composer.dropIfLost()) // 待たずに気づく
+        #expect(field.log == ["move 1"]) // 戻ったのを確かめるまでは消さない
+        #expect(!composer.dropIfLost() && field.log == ["move 1"])
+        runNext()
+        #expect(field.text == "前" && field.marked == "わたしは" && field.after == "後")
+        #expect(composer.readingCaret == 3 && field.caret == 3)
+        clock += 1
+        #expect(!composer.dropIfLost() && composer.isComposing)
+        composer.delete()
+        composer.type("し")
+        composer.space()
+        #expect(field.marked == "私は" && composer.readingCaret == nil)
         composer.enter()
-        #expect(field.text == "前私日本" && field.after == "は")
+        #expect(field.text == "前私は" && field.after == "後" && field.marked == "")
     }
 
-    @Test func keyRightAfterTheTapGoesToTheNewPlace() {
+    /// 文節の境目は読みの境目に、漢字の途中は文節の読みの終わりに、かなの途中は同じ字の前に置く。
+    @Test(arguments: [(0, 0), (1, 2), (2, 2), (3, 2), (4, 3), (5, 4), (6, 5)]) func tapFindsThePlaceInTheReading(index: Int, caret: Int) {
+        editor.fixed = [Clause(length: 2, text: "日本国"), Clause(length: 2, text: "へは"), Clause(length: 2, text: "行く")]
+        let composer = makeComposer()
+        type("あいへはうく", composer, answer: false)
+        composer.receive(["日本国へは行く"], for: requests.last!.id)
+        pause(composer)
+        field.tap(index)
+        composer.dropIfLost()
+        runNext()
+        #expect(field.marked == "あいへはうく" && field.text == "" && field.after == "")
+        #expect(composer.readingCaret == caret)
+    }
+
+    @Test func keyRightAfterTheTapEditsTheReading() {
         let composer = makeComposer()
         type("わたしは", composer)
         pause(composer)
         field.tap(1)
-        composer.type("に")
-        #expect(field.text == "私" && field.marked == "に" && field.after == "は")
+        composer.whenQuiet { composer.type("に") }
+        composer.whenQuiet { composer.type("も") }
+        #expect(field.marked == "")
+        while !waiting.isEmpty { runNext() }
+        #expect(field.text == "" && field.after == "" && field.marked == "わたしにもは")
+    }
+
+    /// カーソルが戻るまで待つ。戻らなければ、何も消さずに確定する。
+    @Test(arguments: [false, true]) func tapWaitsForTheCaret(comesBack: Bool) {
+        let composer = makeComposer()
+        type("わたしは", composer)
+        pause(composer)
+        field.isStuck = true
+        field.tap(1)
+        composer.dropIfLost()
+        runNext()
+        #expect(field.text == "私" && field.after == "は" && composer.isComposing)
+        if comesBack {
+            field.tap(2)
+            runNext()
+            #expect(field.text == "" && field.marked == "わたしは")
+        } else {
+            clock += 1
+            runNext()
+            #expect(field.text == "私" && field.after == "は" && field.marked == "" && !composer.isComposing)
+        }
+    }
+
+    /// 読みに書き換えた直後は、欄が一瞬空に見えても捨てない。
+    @Test func emptyLookRightAfterTheTapKeepsTheReading() {
+        let composer = makeComposer()
+        type("わたしは", composer)
+        pause(composer)
+        field.tap(1)
+        composer.dropIfLost()
+        runNext()
+        field.reportsEmpty = true
+        clock += 0.01
+        #expect(!composer.dropIfLost(isNotified: true) && composer.isComposing)
+        field.reportsEmpty = false
+        clock += 1
+        #expect(!composer.dropIfLost() && composer.readingCaret == 3)
+        // 本当に消えたら忘れる
+        field.marked = ""
+        #expect(composer.dropIfLost(isNotified: true) && !composer.isComposing)
+    }
+
+    @Test func sendingRightAfterTheTapLeavesTheFieldEmpty() {
+        let composer = makeComposer()
+        type("わたしは", composer)
+        pause(composer)
+        field.tap(1)
+        composer.dropIfLost()
+        (field.text, field.after) = ("", "")
+        while !waiting.isEmpty { runNext() }
+        #expect(field.text == "" && field.marked == "" && !composer.isComposing)
+    }
+
+    @Test func tappingOutsideOrSelectingCommits() {
+        for isSelection in [false, true] {
+            field = FakeField()
+            field.text = "前の文"
+            let composer = makeComposer()
+            type("わたしは", composer)
+            pause(composer)
+            field.tap(isSelection ? 3 : 1)
+            if isSelection { field.after = "は" } // 「私」を選んだ
+            #expect(composer.dropIfLost() && !composer.isComposing)
+            #expect(field.marked == "" && !field.log.contains { $0.hasPrefix("move") })
+        }
     }
 
     @Test func typingContinuesAfterAPause() {
@@ -859,7 +962,11 @@ final class ComposerTests {
         #expect(field.text == "にほん")
         field.tap(1)
         composer.receive(["日本"], for: requests.last!.id)
-        #expect(field.text == "に" && field.after == "ほん" && field.marked == "" && !composer.isComposing)
+        #expect(field.text == "にほん" && field.marked == "" && composer.isComposing)
+        runNext()
+        #expect(field.text == "" && field.marked == "にほん" && composer.readingCaret == 1)
+        composer.receive(["日本"], for: requests.last!.id)
+        #expect(field.marked == "にほん")
     }
 
     @Test func sentAfterAPauseIsForgotten() {

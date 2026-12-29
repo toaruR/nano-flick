@@ -568,6 +568,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     // MARK: - TextTarget
 
     var textBefore: String { textDocumentProxy.documentContextBeforeInput ?? "" }
+    var textAfter: String { textDocumentProxy.documentContextAfterInput ?? "" }
     var hasText: Bool { textDocumentProxy.hasText }
 
     func setMarked(_ text: String, caret: Int) {

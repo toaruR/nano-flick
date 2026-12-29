@@ -7,6 +7,8 @@ import Foundation
 public protocol TextTarget: AnyObject {
     /// カーソルより前の文。未確定を含む入力欄と、含まない入力欄がある (iOS 27 の標準の入力欄は含まない)。
     var textBefore: String { get }
+    /// カーソルより後ろの文。
+    var textAfter: String { get }
     /// 未確定も含めて、入力欄に文字がある。
     var hasText: Bool { get }
     /// 未確定の文字を置き換え、カーソルをその中の `caret` (UTF-16) に置く。
@@ -17,6 +19,10 @@ public protocol TextTarget: AnyObject {
     func moveCaret(by offset: Int)
     /// 未確定の文字を、今のまま入力欄に残して終わらせる。
     func unmark()
+}
+
+public extension TextTarget {
+    var textAfter: String { "" }
 }
 
 public struct ConversionRequest: Sendable, Equatable {
@@ -170,6 +176,18 @@ public final class Composer {
     private var hasPad = false
     /// 印を外す書き込みか、空白を消す書き込みをした時刻。
     private var looseEdit = -Double.infinity
+    /// 置いた文字の中をたたかれ、カーソルを末尾に戻している途中。戻ったら、読みの直しに移る。
+    private struct Tap {
+        /// たたいた位置。`loose` の先頭から数えた文字数。
+        let index: Int
+        /// たたいた直後の、カーソルより前の文。
+        let before: String
+        /// これを過ぎても戻らなければ、あきらめて確定する。
+        let deadline: Double
+    }
+    private var tapped: Tap?
+    /// たたかれた文字を読みに書き換えた時刻。
+    private var tapEdit = -Double.infinity
     /// 書き込みの間を空けるために待たせている操作。
     private var held: [@MainActor () -> Void] = []
     private let after: (Double, @escaping @MainActor () -> Void) -> Void
@@ -582,7 +600,8 @@ public final class Composer {
 
     /// 古い読みの結果は捨てる。
     public func receive(_ results: [String], for id: Int) {
-        guard id == requestId, isWaiting, isComposing, !dropIfLost() else { return }
+        // たたかれていたら、読みの直しに移るときに変換し終える
+        guard id == requestId, isWaiting, isComposing, !dropIfLost(), tapped == nil else { return }
         accept(results)
     }
 
@@ -609,7 +628,8 @@ public final class Composer {
         if hasText { hadText = true }
         if place == .withMarked { (includesMarked, wasPresent) = (true, true) }
         let isGone = hadText && !hasText
-        guard now() - lastEdit > Self.settleTime || isGone && (before.isEmpty || isNotified) else { return false }
+        // たたかれた文字を読みに書き換えると、欄が一瞬空に見えることがある。たたいた知らせも遅れて届くので、しばらくは決めない
+        guard now() - lastEdit > Self.settleTime || isGone && (before.isEmpty || isNotified) && now() - tapEdit > Self.settleTime else { return false }
 
         let isLost = switch place {
         case .withMarked: false
@@ -672,19 +692,82 @@ public final class Composer {
     /// 印を外す書き込みから約 0.01 秒以内に次を書くと、iOS 27 は消したはずの文字を戻し、「店 田中」のように残ることがある。
     /// そのとき `textBefore` は正しいままなので、あとからは気づけない。間を空けてから、打った順に行う。
     public func whenQuiet(_ work: @escaping @MainActor () -> Void) {
+        // たたいた直後のキーは、読みの直しに移ってから行う
+        if loose != nil { dropIfLost() }
         let left = loose == nil ? 0 : looseEdit + Self.quietTime - now()
-        guard left > 0 || !held.isEmpty else {
+        guard left > 0 || !held.isEmpty || tapped != nil else {
             work()
             return
         }
         held.append(work)
-        guard held.count == 1 else { return }
-        after(left) { [weak self] in
-            guard let self else { return }
-            let works = held
-            held = []
-            for work in works { work() }
+        if held.count == 1, tapped == nil { after(left) { [weak self] in self?.runHeld() } }
+    }
+
+    private func runHeld() {
+        guard finishTap() else {
+            after(Self.quietTime) { [weak self] in self?.runHeld() }
+            return
         }
+        let works = held
+        held = []
+        for work in works { work() }
+    }
+
+    /// 置いた文字の中をたたかれていたら、カーソルを末尾に戻し始める。
+    /// 戻す、消す、入れ直すを続けて頼むと順番が入れ替わるおそれがあるので、戻ったのを確かめてから書き換える。
+    private func returnIfTapped(_ before: String) -> Bool {
+        guard let loose, target.hasText else { return false }
+        let head = looseContext.map { String($0.dropLast(loose.count)) } ?? base, behind = target.textAfter
+        // 同じ字が続くときは、後ろの文で見分ける。範囲を選んだときは後ろが合わないので、確定になる
+        guard let index = (0..<loose.count).first(where: {
+            behind.hasPrefix(loose.dropFirst($0)) && before == head + loose.prefix($0)
+        }) else { return false }
+        tapped = Tap(index: index, before: before, deadline: now() + Self.settleTime)
+        target.moveCaret(by: loose.count - index)
+        lastEdit = now()
+        looseEdit = lastEdit
+        after(Self.quietTime) { [weak self] in self?.runHeld() }
+        return true
+    }
+
+    /// カーソルが末尾に戻っていたら、変換前のかなにして、たたいた位置にカーソルを置く。まだなら false。
+    private func finishTap() -> Bool {
+        guard let tap = tapped, let text = loose else { return true }
+        let before = target.textBefore
+        guard target.hasText, before != tap.before, before.hasSuffix(text) else {
+            if target.hasText, now() < tap.deadline { return false }
+            abandon()
+            return true
+        }
+        tapped = nil
+        settle(showing: false)
+        leaveClauses()
+        selected = nil
+        showReading(caret: readingPlace(of: tap.index, in: text))
+        tapEdit = now()
+        return true
+    }
+
+    /// 変換後の `text` の `index` 文字目に当たる、読みの位置。漢字の途中なら、その文節の読みの終わり。
+    private func readingPlace(of index: Int, in text: String) -> Int {
+        let request = ConversionRequest(id: requestId, context: context, reading: String(reading))
+        var found = keepingKana(editor?.openClauses(request, shown: text) ?? [], from: 0)
+        editor?.closeClauses()
+        if found.map(\.text).joined() != text { found = [Clause(length: reading.count, text: text)] }
+        var (start, place) = (0, 0)
+        for clause in found {
+            let kana = reading[place..<place + clause.length], offset = index - start
+            if offset < clause.text.count {
+                let head = clause.text.prefix(offset), tail = clause.text.dropFirst(offset)
+                if kana.starts(with: head) { return place + offset }
+                // 送りがなや助詞の前
+                if kana.count > tail.count, kana.suffix(tail.count).elementsEqual(tail) { return place + kana.count - tail.count }
+                return place + kana.count
+            }
+            start += clause.text.count
+            place += clause.length
+        }
+        return reading.count
     }
 
     private func removePad() {
@@ -692,9 +775,9 @@ public final class Composer {
         hasPad = false
     }
 
-    /// 置いた文字からカーソルが動いていたら、そのまま確定したとみなす。
+    /// 置いた文字の外へカーソルが動いていたら、そのまま確定したとみなす。中なら、読みの直しに移る。
     private func dropIfMoved() -> Bool {
-        if isCleaning {
+        if isCleaning || tapped != nil {
             // 空白の分だけ文脈が変わるので、空になったかどうかだけを見る
             guard !target.hasText else { return false }
             hasPad = false
@@ -702,11 +785,14 @@ public final class Composer {
             return true
         }
         let before = target.textBefore
-        if let looseContext {
-            if before == looseContext { return false }
-        } else if let loose, before.hasSuffix(loose) {
+        if looseContext == before { return false }
+        if looseContext == nil, let loose, before.hasSuffix(loose) {
             looseContext = before
             return false
+        }
+        if returnIfTapped(before) { return false }
+        if looseContext != nil {
+            // 外へ動いた
         } else if target.hasText, now() - lastEdit <= Self.settleTime {
             // 空なら送信されたので待たない。待つ間に次の字を打つと、送った文が戻る
             return false
@@ -725,6 +811,7 @@ public final class Composer {
         loose = nil
         looseContext = nil
         isCleaning = false
+        tapped = nil
     }
 
     private enum Place { case withMarked, withoutMarked, elsewhere }
@@ -1082,6 +1169,7 @@ public final class Composer {
         (wasPresent, includesMarked, hadText) = (false, false, false)
         (loose, looseContext) = (nil, nil)
         (isCleaning, hasPad) = (false, false)
+        tapped = nil
         requestId += 1
     }
 }
