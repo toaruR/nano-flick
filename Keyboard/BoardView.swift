@@ -298,7 +298,8 @@ private final class BoardHandlesView: UIView {
 final class BoardView: UIView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
 
-    var onAction: ((KeyAction) -> Void)?
+    /// 2 つ目は、キーの境目の近くを押したときの、隣のキーのかな。
+    var onAction: ((KeyAction, NearKana?) -> Void)?
     /// キーを押した瞬間。音や振動を出す。
     var onPress: (() -> Void)?
     /// 「変換」か「読み」を押したまま左右に動かした (右が正)。
@@ -316,6 +317,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     private final class Press {
         let key: FlickKey
         let start: CGPoint
+        /// 境目の近くを押したときの、隣のキー。
+        let neighbor: (key: FlickKey, weight: Double)?
         var direction = FlickDirection.center
         /// 空白キーか「読み」を滑らせているときの、次に数え始める位置。
         var slide: CGFloat?
@@ -325,9 +328,10 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         var isRepeating = false
         var timer: Timer?
 
-        init(key: FlickKey, start: CGPoint) {
+        init(key: FlickKey, start: CGPoint, neighbor: (key: FlickKey, weight: Double)?) {
             self.key = key
             self.start = start
+            self.neighbor = neighbor
         }
     }
 
@@ -386,7 +390,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
                 if handles.superview != nil { bringSubviewToFront(handles) }
                 return cap
             }()
-            cap.onActivate = { [weak self] in self?.onAction?(key.action) }
+            cap.onActivate = { [weak self] in self?.onAction?(key.action, nil) }
             cap.configure(key: key, letterCase: letterCase, isSelected: key.slot == selectedSlot,
                           imageOpacity: imageOpacity)
         }
@@ -419,6 +423,14 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     private func key(at point: CGPoint) -> FlickKey? {
         guard let slot = geometry?.slot(at: BoardPoint(point)) else { return nil }
         return keys.first { $0.slot == slot }
+    }
+
+    /// かなのキーどうしの境目の近くなら、隣のキー。
+    private func neighbor(of key: FlickKey, at point: CGPoint) -> (key: FlickKey, weight: Double)? {
+        let kana = keys.filter(\.isKana)
+        guard key.isKana, let near = geometry?.neighbor(of: key.slot, at: BoardPoint(point), among: Set(kana.map(\.slot))),
+              let found = kana.first(where: { $0.slot == near.slot }) else { return nil }
+        return (found, near.weight)
     }
 
     // MARK: - タッチ
@@ -483,14 +495,14 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     // MARK: - 入力
 
     private func beginPress(_ touch: UITouch, key: FlickKey, at point: CGPoint) {
-        let press = Press(key: key, start: point)
+        let press = Press(key: key, start: point, neighbor: neighbor(of: key, at: point))
         presses[touch] = press
         caps[key.slot]?.setPressed(.center)
         onPress?()
         switch key.action {
         case .delete, .moveCursor:
             // ⌫ は滑らせるかもしれないので、離すか、押し続けるまで待つ
-            if key.actsOnTouch { onAction?(key.action) }
+            if key.actsOnTouch { onAction?(key.action, nil) }
             schedule(press, after: 0.45) { [weak self, weak press] in
                 guard let self, let press else { return }
                 self.repeatAction(press, count: 0)
@@ -507,17 +519,17 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         case .moveCursor:
             break
         case .delete:
-            if press.erase != nil { onEraseEnded?(true) } else if !press.isRepeating { onAction?(.delete) }
+            if press.erase != nil { onEraseEnded?(true) } else if !press.isRepeating { onAction?(.delete, nil) }
         case .space:
-            if press.slide == nil { onAction?(.space) }
+            if press.slide == nil { onAction?(.space, nil) }
         case .editReading where press.slide != nil:
             break
         case .kana, .text, .modifyKana, .switchLayout:
             let direction = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
-            if let action = press.key.action(for: direction) { onAction?(action) }
+            if let action = press.key.action(for: direction) { onAction?(action, press.neighbor.flatMap { $0.key.nearKana(for: direction, weight: $0.weight) }) }
         default:
             // 押し間違えたら、ボタンの外で離せば取り消せる
-            if key(at: point)?.slot == press.key.slot { onAction?(press.key.action) }
+            if key(at: point)?.slot == press.key.slot { onAction?(press.key.action, nil) }
         }
     }
 
@@ -543,7 +555,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
 
     private func repeatAction(_ press: Press, count: Int) {
         press.isRepeating = true
-        onAction?(press.key.action)
+        onAction?(press.key.action, nil)
         schedule(press, after: count < 12 ? 0.09 : 0.045) { [weak self, weak press] in
             guard let self, let press else { return }
             self.repeatAction(press, count: count + 1)

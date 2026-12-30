@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-/// 濁点や小さい字の付け忘れと、定番の誤りを直した候補 (「がつこう」→「学校」)。打った読みは変えない。
+/// 濁点や小さい字の付け忘れ、定番の誤り、隣のキーの押し間違いを直した候補 (「がつこう」→「学校」)。打った読みは変えない。
 struct ReadingCorrections {
     /// 打った読みがふつうの語ではないもの。前のほうに出す。
     var likely: [ConversionMemory.Prediction] = []
@@ -29,7 +29,7 @@ extension LookupDictionary {
         }
         /// 文の中では、ふつうの語を疑わない。
         func find(_ typed: String) -> [Entry] {
-            for particle in [""] + ConversionMemory.particles.sorted(by: { $0.count > $1.count }) where typed.hasSuffix(particle) || particle.isEmpty {
+            for particle in ConversionMemory.particleTails where typed.hasSuffix(particle) || particle.isEmpty {
                 let stem = String(typed.dropLast(particle.count))
                 guard stem.count >= ReadingCorrections.minTail else { continue }
                 let found = correctionRows(stem).filter { !$0.isWord }

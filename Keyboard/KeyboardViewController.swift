@@ -9,6 +9,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private static let engine = NanoEngine()
     private static let dictionaries = Bundle(for: KeyboardViewController.self).bundleURL.appendingPathComponent("Dictionaries")
     private static let lookup = LookupDictionary(directory: dictionaries)
+    private static let model = Bundle(for: KeyboardViewController.self).bundleURL.appendingPathComponent("model")
+    /// 隣のキーのかなに替えた読みが語になるかを調べる。
+    private static let lexicon = Lexicon(url: model.appendingPathComponent("lexicon.dict"))
     private static let memoryKey = "conversions"
     /// 前に選んだ表記。キーボード自身の領域に保存する。
     private static let memory: ConversionMemory = {
@@ -72,7 +75,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             }
         },
         wait: { Self.engine.convertNow(id: $0.id, context: $0.context, reading: $0.reading) }
-    ), editor: Self.engine, lookup: Self.lookup, memory: Self.memory, links: Self.links)
+    ), editor: Self.engine, lookup: Self.lookup, lexicon: Self.lexicon, memory: Self.memory, links: Self.links)
 
     // MARK: - 画面
 
@@ -88,7 +91,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             anchor.leadingAnchor.constraint(equalTo: view.leadingAnchor), anchor.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         for part in [background, bar, adjustBar, eraseBar, board, panel, symbols] { view.addSubview(part) }
-        board.onAction = { [weak self] in self?.perform($0) }
+        board.onAction = { [weak self] in self?.perform($0, near: $1) }
         board.onPress = { [weak self] in self?.giveFeedback() }
         board.onSlide = { [weak self] action, steps in
             self?.composer.whenQuiet {
@@ -157,7 +160,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         bar.onDismiss = { [weak self] in self?.perform(.dismiss) }
         composer.onUpdate = { [weak self] in self?.refresh() }
 
-        let model = Bundle(for: Self.self).bundleURL.appendingPathComponent("model").path
+        let model = Self.model.path
         Self.engine.open(model: model, dictionaries: Self.dictionaries.path) { ok in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -393,12 +396,14 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     // MARK: - 入力
 
-    private func perform(_ action: KeyAction) { composer.whenQuiet { [weak self] in self?.performNow(action) } }
+    private func perform(_ action: KeyAction, near: NearKana? = nil) {
+        composer.whenQuiet { [weak self] in self?.performNow(action, near: near) }
+    }
 
-    private func performNow(_ action: KeyAction) {
+    private func performNow(_ action: KeyAction, near: NearKana?) {
         composer.convertsKana = !isReadingField
         switch action {
-        case .kana(let c): composer.type(c)
+        case .kana(let c): composer.type(c, near: near)
         case .text(let text):  composer.insertDirectly(letterCase.apply(to: text))
         case .modifyKana: composer.modifyLast()
         case .markKana(let mark): composer.modifyLast(mark)

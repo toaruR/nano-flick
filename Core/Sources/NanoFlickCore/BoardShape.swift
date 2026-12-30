@@ -382,6 +382,8 @@ public struct BoardGeometry: Sendable {
         /// 左上から時計回りの 4 頂点。
         public let corners: [BoardPoint]
         public let center: BoardPoint
+        /// ボタンの間の隙間を含めた 4 頂点。となりのボタンとは縁が重なる。
+        let cell: [BoardPoint]
     }
 
     /// ボタンの外に落ちた指を最寄りのボタンに寄せる距離。
@@ -398,13 +400,15 @@ public struct BoardGeometry: Sendable {
             let r = shape.adjustedRect(slot, base: base)
             if let outside = shape.adjustment(for: slot).outside {
                 let frame = shape.outsideFrame(outside, width: r.width, height: r.height)
+                func full(_ p: BoardPoint) -> BoardPoint { BoardPoint(p.x * width, p.y * height) }
                 func side(_ p: BoardPoint) -> BoardPoint {
-                    let full = BoardPoint(p.x * width, p.y * height)
-                    return full * max(0.5, 1 - gap / 2 / max(1, hypot(full.x, full.y)))
+                    let whole = full(p)
+                    return whole * max(0.5, 1 - gap / 2 / max(1, hypot(whole.x, whole.y)))
                 }
+                func corners(_ a: BoardPoint, _ b: BoardPoint) -> [BoardPoint] { [center - a - b, center + a - b, center + a + b, center - a + b] }
                 let center = BoardPoint(frame.center.x * width, frame.center.y * height)
-                let (a, b) = (side(frame.right), side(frame.down))
-                return Key(slot: slot, corners: [center - a - b, center + a - b, center + a + b, center - a + b], center: center)
+                return Key(slot: slot, corners: corners(side(frame.right), side(frame.down)), center: center,
+                           cell: corners(full(frame.right), full(frame.down)))
             }
             let c = r.center
             // 隙間が画面上でどこでもほぼ gap pt になるよう、変形の伸び率で割る
@@ -414,7 +418,8 @@ public struct BoardGeometry: Sendable {
             let insetU = min(r.width * 0.25, gap / 2 / lengthU)
             let insetV = min(r.height * 0.25, gap / 2 / lengthV)
             let (l, t, rt, b) = (r.x + insetU, r.y + insetV, r.x + r.width - insetU, r.y + r.height - insetV)
-            return Key(slot: slot, corners: [point(l, t), point(rt, t), point(rt, b), point(l, b)], center: point(c.x, c.y))
+            return Key(slot: slot, corners: [point(l, t), point(rt, t), point(rt, b), point(l, b)], center: point(c.x, c.y),
+                       cell: [point(r.x, r.y), point(r.x + r.width, r.y), point(r.x + r.width, r.y + r.height), point(r.x, r.y + r.height)])
         }
     }
 
@@ -442,7 +447,7 @@ public struct BoardGeometry: Sendable {
         return inside
     }
 
-    private static func edgeDistance(_ polygon: [BoardPoint], _ p: BoardPoint) -> Double {
+    static func edgeDistance(_ polygon: [BoardPoint], _ p: BoardPoint) -> Double {
         var best = Double.infinity
         for i in polygon.indices {
             let a = polygon[i]

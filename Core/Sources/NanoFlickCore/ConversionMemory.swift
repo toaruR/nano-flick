@@ -113,6 +113,8 @@ public final class ConversionMemory {
     }
 
     static let particles: Set = ["は", "が", "を", "に", "へ", "と", "で", "も", "の", "や", "から", "まで", "より"]
+    /// 語の後ろに付く助詞。なし、長いものの順。
+    static let particleTails = [""] + particles.sorted { ($0.count, $0) > ($1.count, $1) }
 
     /// エンジンは「学習|文字列|を|使い|ます」のように、文節より細かく分ける。
     /// 助詞や語尾は前の語に付け、間に助詞のない漢字の語は 1 つにまとめる (「学習文字列を|使います」)。文の終わりでは必ず分ける。
@@ -246,7 +248,7 @@ public final class ConversionMemory {
     }
 
     /// 語の切れ目とみなす、すぐ前の字。
-    private static let boundaries = Set("はがをにへとでものやか、。！？…「」 \u{3000}")
+    static let boundaries = Set("はがをにへとでものやか、。！？…「」 \u{3000}")
 
     /// 読みと元の変換が 1 か所ずつあり、別の語の一部ではなさそうなときだけ置き換える。
     private static func replace(_ entry: Entry, in text: String, reading: String) -> String {
@@ -257,7 +259,7 @@ public final class ConversionMemory {
         return text.replacingCharacters(in: place, with: entry.text)
     }
 
-    private static func onlyRange(of part: String, in text: String) -> Range<String.Index>? {
+    static func onlyRange(of part: String, in text: String) -> Range<String.Index>? {
         guard !part.isEmpty, let first = text.range(of: part, options: .literal),
               text.range(of: part, options: .literal, range: first.upperBound..<text.endIndex) == nil else { return nil }
         return first

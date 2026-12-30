@@ -83,6 +83,15 @@ public struct FlickKey: Sendable, Equatable {
         direction == .center ? action : flicks[direction]
     }
 
+    /// 「あ」から「わ」のキー。「小゛゜」と句読点は含まない。
+    public var isKana: Bool { if case .kana(let c) = action { Kana.isKana(c) } else { false } }
+
+    /// このキーを同じ向きに弾いたときのかな。かなでなければ nil。
+    public func nearKana(for direction: FlickDirection, weight: Double) -> NearKana? {
+        guard case .kana(let c) = action(for: direction), Kana.isKana(c) else { return nil }
+        return NearKana(c, weight: weight)
+    }
+
     /// 弾いている間に見せる文字。
     public func preview(for direction: FlickDirection) -> String {
         switch action(for: direction) {

@@ -84,6 +84,8 @@ public final class Composer {
     static let quietTime = 0.04
 
     public private(set) var reading: [Character] = []
+    /// `reading` の各字を打ったときの、隣のキーのかな。境目から離れていたか、あとで直した字は nil。
+    private var nearby: [NearKana?] = []
     public private(set) var candidates: [String] = []
     /// 選んでいる候補。「変換」を押すまでは nil。
     public private(set) var selected: Int?
@@ -136,6 +138,7 @@ public final class Composer {
     private let converter: Converter
     private let editor: ClauseEditing?
     private let lookup: LookupDictionary?
+    private let lexicon: Lexicon?
     private let memory: ConversionMemory?
     /// 続けて確定したもののつながり。なければ、続きの予測をしない。
     private let links: PhraseLinks?
@@ -193,7 +196,7 @@ public final class Composer {
     /// この欄からは、置いた文字を読み取れない。
     private var cannotRelease = false
 
-    public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil, lookup: LookupDictionary? = nil,
+    public init(target: TextTarget, converter: Converter, editor: ClauseEditing? = nil, lookup: LookupDictionary? = nil, lexicon: Lexicon? = nil,
                 memory: ConversionMemory? = nil, links: PhraseLinks? = nil, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
                 after: @escaping (Double, @escaping @MainActor () -> Void) -> Void = { delay, work in
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
@@ -202,6 +205,7 @@ public final class Composer {
         self.converter = converter
         self.editor = editor
         self.lookup = lookup
+        self.lexicon = lexicon
         self.memory = memory
         self.links = links
         self.now = now
@@ -210,11 +214,13 @@ public final class Composer {
 
     // MARK: - キー
 
-    public func type(_ c: Character) {
+    /// `near` は、キーの境目の近くを押したときの、隣のキーのかな。
+    public func type(_ c: Character, near: NearKana? = nil) {
         dropIfLost()
         if let caret = readingCaret {
             guard reading.count < Self.maxReading else { return }
             reading.insert(c, at: caret)
+            nearby.insert(nil, at: caret)
             showReading(caret: caret + 1)
             return
         }
@@ -237,6 +243,7 @@ public final class Composer {
         }
         setWord("")
         reading.append(c)
+        nearby.append(near?.character == c ? nil : near)
         show(shown + String(c))
         requestConversion()
     }
@@ -274,11 +281,13 @@ public final class Composer {
         if let caret = readingCaret {
             guard caret > 0, let next = modified(reading[caret - 1]) else { return }
             reading[caret - 1] = next
+            nearby[caret - 1] = nil
             showReading(caret: caret)
             return
         }
         guard selected == nil, clause == nil, let next = modified(reading.last!) else { return }
         reading[reading.count - 1] = next
+        nearby[reading.count - 1] = nil
         replaceReading()
     }
 
@@ -295,6 +304,7 @@ public final class Composer {
         if let caret = readingCaret, reading.count > 1 {
             guard caret > 0 else { return }
             reading.remove(at: caret - 1)
+            nearby.remove(at: caret - 1)
             showReading(caret: caret - 1)
             return
         }
@@ -313,6 +323,7 @@ public final class Composer {
     /// 読みを末尾から消して変換し直す。すべて消したら、未確定を終わらせる。
     private func shortenReading(by count: Int) {
         reading.removeLast(count)
+        nearby.removeLast(count)
         guard isComposing else {
             let before = context, wasLoose = loose != nil
             takeBack()
@@ -346,6 +357,7 @@ public final class Composer {
         }
         if let caret = readingCaret, count < reading.count {
             reading.removeSubrange(caret - count..<caret)
+            nearby.removeSubrange(caret - count..<caret)
             showReading(caret: caret - count)
             return
         }
@@ -399,7 +411,7 @@ public final class Composer {
         let head = joined(...clause), rest = clauses[(clause + 1)...].map(\.text).joined()
         let left = Array(reading.dropFirst(clauses[...clause].reduce(0) { $0 + $1.length }))
         let before = context + head
-        let kana = String(reading.dropLast(left.count))
+        let kana = String(reading.dropLast(left.count)), leftNearby = Array(nearby.suffix(left.count))
         learnClauses(through: clause)
         let id = link(kana, as: head)
         if let id, let memory { links?.resolve(id, phrases: memory.phrases(kana, as: head, clauses: Array(clauses[...clause]))) }
@@ -409,6 +421,7 @@ public final class Composer {
         base = before
         context = Self.usable(before)
         reading = left
+        nearby = leftNearby
         show(rest)
         requestConversion()
     }
@@ -507,6 +520,8 @@ public final class Composer {
         settle(showing: false)
         leaveClauses()
         selected = nil
+        // 読みを見て直すので、打ったときの位置はもう当てにしない
+        nearby = Array(repeating: nil, count: reading.count)
         showReading(caret: reading.count)
     }
 
@@ -1095,7 +1110,13 @@ public final class Composer {
         candidates.insert(contentsOf: predictions.map(\.text), at: firstPrediction)
         converted += predictions.count
         corrections = [:]
-        if !results.isEmpty, let found = lookup?.corrections(for: kana, converted: results[0]) {
+        if !results.isEmpty {
+            var found = lookup?.corrections(for: kana, converted: results[0]) ?? ReadingCorrections()
+            if let lexicon {
+                let near = ReadingCorrections.nearKeys(reading, nearby, converted: results[0], lexicon: lexicon, memory: memory)
+                found.likely += near.likely
+                found.others += near.others
+            }
             func add(_ items: [ConversionMemory.Prediction], at index: Int) {
                 let new = items.filter { seen.insert($0.text).inserted }
                 candidates.insert(contentsOf: new.map(\.text), at: index)
@@ -1131,6 +1152,7 @@ public final class Composer {
         leaveClauses()
         readingCaret = nil
         reading = []
+        nearby = []
         candidates = []
         converted = 0
         predictions = []

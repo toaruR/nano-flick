@@ -84,6 +84,7 @@ final class FakeEditor: ClauseEditing {
 final class ComposerTests {
     private let editor = FakeEditor()
     private var lookup: LookupDictionary?
+    private var lexicon: Lexicon?
     private var memory = ConversionMemory()
     private var links: PhraseLinks?
     private var field = FakeField()
@@ -100,7 +101,7 @@ final class ComposerTests {
         Composer(target: field,
                  converter: .init(start: { [unowned self] in requests.append($0) },
                                   wait: { [unowned self] in isReady ? convert($0.reading) : nil }),
-                 editor: isReady ? editor : nil, lookup: lookup, memory: memory, links: links,
+                 editor: isReady ? editor : nil, lookup: lookup, lexicon: lexicon, memory: memory, links: links,
                  now: { [unowned self] in clock }, after: { [unowned self] in waiting.append($1) })
     }
     /// 少しあとで行うこと。
@@ -155,6 +156,101 @@ final class ComposerTests {
         type("がつこう", composer, answer: false)
         composer.receive(["月光", "学校"], for: requests.last!.id)
         #expect(composer.candidates == ["月光", "学校", "がつこう", "ガツコウ"])
+    }
+
+    /// 隣のキーのかなを添えて 1 字打つ。
+    private func type(_ c: Character, near: Character, _ weight: Double, _ composer: Composer) {
+        composer.type(c, near: NearKana(near, weight: weight))
+        composer.receive(convert(requests.last!.reading), for: requests.last!.id)
+    }
+    private func openLexicon() {
+        lexicon = makeLexicon(["にほん": [("日本", 2000)], "にのん": [("荷飲ん", 9000)], "かき": [("柿", 3000)], "あき": [("秋", 2500)], "さき": [("先", 2500)], "たき": [("滝", 2500)], "なき": [("亡き", 2500)]])
+    }
+
+    @Test func kanaOfTheNextKeyIsOfferedAsAnotherCandidate() {
+        openLexicon()
+        let composer = makeComposer()
+        type("に", composer)
+        type("の", near: "ほ", 0.3, composer)
+        type("ん", composer)
+        #expect(field.marked == "<にのん>") // 最初の変換は変えない
+        #expect(requests.last!.reading == "にのん")
+        #expect(composer.candidates == ["<にのん>", "日本", "にのん", "ニノン"])
+        composer.choose(1)
+        #expect(field.text == "日本")
+        #expect(memory.text(for: "にのん") == nil)
+        #expect(memory.entries.contains { $0.reading == "にほん" && $0.text == "日本" })
+        #expect(!memory.entries.contains { $0.reading == "にのん" })
+    }
+
+    @Test func nextKeyIsTriedInsideASentence() {
+        openLexicon()
+        let composer = makeComposer()
+        type("わたしは", composer)
+        type("に", composer)
+        type("の", near: "ほ", 0.3, composer)
+        type("んに", composer, answer: false)
+        composer.receive(["私はニノンに"], for: requests.last!.id)
+        #expect(composer.candidates[1] == "私は日本に")
+    }
+
+    @Test func wordAsTypedKeepsTheNextKeyBehindTheConversions() {
+        openLexicon()
+        let composer = makeComposer()
+        type("か", near: "あ", 0.3, composer)
+        composer.type("き")
+        composer.receive(["柿", "牡蠣"], for: requests.last!.id)
+        #expect(composer.candidates == ["柿", "牡蠣", "秋", "かき", "カキ"])
+    }
+
+    @Test func nextKeyFollowsEdits() {
+        openLexicon()
+        let composer = makeComposer()
+        type("に", composer)
+        type("の", near: "ほ", 0.3, composer)
+        type("ん", composer)
+        composer.delete()
+        composer.delete()
+        type("のん", composer) // 打ち直した字には残らない
+        #expect(!composer.candidates.contains("日本"))
+        composer.enter()
+
+        type("に", composer)
+        type("の", near: "ほ", 0.3, composer)
+        type("ん", composer)
+        #expect(composer.candidates.contains("日本"))
+        composer.editReading() // 読みを見て直したら、もう疑わない
+        composer.placeReadingCaret(0)
+        composer.type("あ")
+        composer.delete()
+        composer.space()
+        #expect(!composer.candidates.contains("日本"))
+    }
+
+    @Test func modifiedKanaForgetsTheNextKey() {
+        lexicon = makeLexicon(["あき": [("秋", 2500)]])
+        let composer = makeComposer()
+        type("か", near: "あ", 0.3, composer)
+        composer.modifyLast()
+        type("き", composer)
+        #expect(composer.reading == ["が", "き"] && !composer.candidates.contains("秋"))
+    }
+
+    @Test func atMostThreeKanaAreReplacedOneAtATime() {
+        lexicon = makeLexicon(["かあああ": [("一", 2000)], "あかああ": [("二", 2000)], "ああかあ": [("三", 2000)], "あああか": [("四", 2000)], "かかああ": [("五", 2000)]])
+        let composer = makeComposer()
+        for i in 1...4 { type("あ", near: "か", Double(i) * 0.05, composer) }
+        #expect(composer.candidates == ["<ああああ>", "四", "三", "二", "ああああ", "アアアア"])
+    }
+
+    @Test func learnedWordsAreFoundWithTheNextKey() {
+        openLexicon()
+        memory.learn("にほん", as: "弐本", insteadOf: "日本")
+        let composer = makeComposer()
+        type("に", composer)
+        type("の", near: "ほ", 0.3, composer)
+        type("ん", composer)
+        #expect(composer.candidates[1] == "弐本")
     }
 
     @Test func oldResultIsIgnored() {
