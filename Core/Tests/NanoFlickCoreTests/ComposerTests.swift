@@ -158,6 +158,62 @@ final class ComposerTests {
         #expect(composer.candidates == ["月光", "学校", "がつこう", "ガツコウ"])
     }
 
+    @Test func correctionAcrossClauseBoundariesKeepsTheRestOfTheSentence() {
+        lookup = makeLookup()
+        let kana = "きょうはがつこうにいく"
+        editor.split[kana] = [
+            Clause(length: 3, text: "今日"), Clause(length: 1, text: "は"),
+            Clause(length: 2, text: "月"), Clause(length: 2, text: "光"),
+            Clause(length: 1, text: "に"), Clause(length: 2, text: "行く")
+        ]
+        editor.isSlow = true
+        let composer = makeComposer()
+        type(kana, composer, answer: false)
+        composer.receive(["今日は月光に行く"], for: requests.last!.id)
+        #expect(!composer.candidates.contains("今日は学校に行く"))
+        editor.arrive()
+        #expect(Array(composer.candidates.prefix(2)) == ["今日は月光に行く", "今日は学校に行く"])
+        composer.space()
+        composer.enter()
+        #expect(field.text == "今日は学校に行く")
+        #expect(memory.entries.contains { $0.reading == "がっこう" && $0.text == "学校" })
+    }
+
+    @Test func delayedClauseCorrectionCannotReplaceCandidatesForNewReading() {
+        lookup = makeLookup()
+        let kana = "きょうはがつこうにいく"
+        editor.split[kana] = [
+            Clause(length: 4, text: "今日は"), Clause(length: 4, text: "月光"),
+            Clause(length: 3, text: "に行く")
+        ]
+        editor.isSlow = true
+        let composer = makeComposer()
+        type(kana, composer, answer: false)
+        composer.receive(["今日は月光に行く"], for: requests.last!.id)
+        type("よ", composer, answer: false)
+        editor.arrive()
+        #expect(!composer.candidates.contains("今日は学校に行く"))
+    }
+
+    @Test func learnedWordWithMissingMarksIsOfferedInTheMiddleOfASentence() throws {
+        let kana = "こどもをたつこする", converted = "子供を立つ子する"
+        let corrected = "子供を抱っこする"
+        editor.split[kana] = [
+            Clause(length: 3, text: "子供"), Clause(length: 1, text: "を"),
+            Clause(length: 2, text: "立つ"), Clause(length: 1, text: "子"),
+            Clause(length: 2, text: "する")
+        ]
+        memory.use("だっこ", as: "抱っこ", clauses: [])
+        let composer = makeComposer()
+        type(kana, composer, answer: false)
+        composer.receive([converted], for: requests.last!.id)
+        #expect(Array(composer.candidates.prefix(2)) == [converted, corrected])
+        let learned = try #require(composer.learned(at: 1))
+        composer.forget(learned)
+        #expect(!composer.candidates.contains(corrected))
+        #expect(memory.known("だっこ", "抱っこ").isEmpty)
+    }
+
     /// 隣のキーのかなを添えて 1 字打つ。
     private func type(_ c: Character, near: Character, _ weight: Double, _ composer: Composer) {
         composer.type(c, near: NearKana(near, weight: weight))

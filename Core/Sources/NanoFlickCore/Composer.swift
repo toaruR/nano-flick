@@ -49,7 +49,7 @@ public protocol ClauseEditing: AnyObject {
     /// 読み全体を 1 つとみなした候補をすべて返す。
     func allOptions(_ request: ConversionRequest, shown: String) -> [String]
     func closeClauses()
-    /// 確定した `shown` を文節に分ける。入力を待たせないように裏で行い、直している文節には触らない。できなければ空。
+    /// `shown` を文節に分ける。入力を待たせないように裏で行い、直している文節には触らない。できなければ空。
     func splitClauses(_ request: ConversionRequest, shown: String, completion: @escaping @MainActor @Sendable ([Clause]) -> Void)
 }
 
@@ -501,6 +501,7 @@ public final class Composer {
             } else {
                 let hadAll = hasAll
                 selected = nil
+                requestId += 1
                 accept(answer)
                 if hadAll { loadAll() }
             }
@@ -1181,6 +1182,26 @@ public final class Composer {
         }
         if showing, shown != candidates[0] { show(candidates[0]) } else { shown = candidates[0] }
         onUpdate?()
+        if showing, let result = results.first { requestClauseCorrections(kana, converted: result) }
+    }
+
+    private func requestClauseCorrections(_ kana: String, converted text: String) {
+        guard let editor else { return }
+        let matches = (memory?.clauseCorrectionMatches(kana) ?? []) + (lookup?.clauseCorrectionMatches(kana) ?? [])
+        guard !matches.isEmpty else { return }
+        let request = ConversionRequest(id: requestId, context: context, reading: kana)
+        editor.splitClauses(request, shown: text) { [weak self] clauses in
+            guard let self, request.id == self.requestId, self.isComposing,
+                  self.selected == nil, self.clause == nil, self.readingCaret == nil,
+                  self.candidates.first == text, !self.dropIfLost() else { return }
+            let found = ReadingCorrections.inClauses(matches, reading: kana, converted: text, clauses: clauses)
+                .filter { !self.candidates.contains($0.text) }
+            guard !found.isEmpty else { return }
+            self.candidates.insert(contentsOf: found.map(\.text), at: self.firstPrediction + self.predictions.count)
+            self.converted += found.count
+            for item in found { self.corrections[item.text] = item }
+            self.onUpdate?()
+        }
     }
 
     /// 確定は insert の 1 回だけで行う。直前に setMarked を呼ぶと、iOS では順番が入れ替わり、

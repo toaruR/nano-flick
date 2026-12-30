@@ -5,7 +5,7 @@ import Foundation
 /// 前に選んだ表記。同じ読みを次に打ったときに、最初の候補にする。かなのまま確定したことも覚える。
 @MainActor
 public final class ConversionMemory {
-    struct Entry: Codable, Equatable {
+    struct Entry: Codable, Equatable, Sendable {
         let reading: String
         let text: String
         /// 選ばれなかった、元の変換。文の中で置き換える場所を探すのに使う。
@@ -221,7 +221,7 @@ public final class ConversionMemory {
         let typed = Array(typed)
         var exact: [Entry] = [], loose: [Entry] = []
         for entry in entries.reversed() where typed.count >= (entry.countsAsSentence ? Self.sentenceTyped : 1) {
-            switch Self.match(typed, Array(entry.reading)) {
+            switch Self.match(typed[...], Array(entry.reading)) {
             case .exact: exact.append(entry)
             case .loose: loose.append(entry)
             case .none: break
@@ -230,10 +230,30 @@ public final class ConversionMemory {
         return exact + loose
     }
 
+    /// 文中では、覚えた語を省略した字つきで打ち終えた範囲だけを直す。
+    func clauseCorrectionMatches(_ reading: String) -> [ReadingCorrections.ClauseMatch] {
+        let typed = Array(reading)
+        guard typed.count >= 3, typed.count <= 80 else { return [] }
+        var found: [ReadingCorrections.ClauseMatch] = []
+        for entry in entries.reversed() where !entry.countsAsSentence {
+            let word = Array(entry.reading)
+            guard word.count >= 2, word.count < typed.count, let first = word.first,
+                  word.contains(where: { (Kana.base(of: $0)?.1 ?? 0) > 0 }) else { continue }
+            let base = Kana.base(of: first)?.0 ?? first
+            for start in 0...typed.count - word.count where typed[start] == first || typed[start] == base {
+                let end = start + word.count
+                if Self.match(typed[start..<end], word) == .loose {
+                    found.append(.init(start: start, end: end, entry: entry))
+                }
+            }
+        }
+        return found
+    }
+
     private enum Match { case exact, loose, none }
 
     /// 濁点、半濁点、小さい字は、付けずに打っても同じとみなす (「たつこ」→「だっこ」)。付けて打った字は、そのとおりに探す。
-    private static func match(_ typed: [Character], _ reading: [Character]) -> Match {
+    private static func match(_ typed: ArraySlice<Character>, _ reading: [Character]) -> Match {
         guard !typed.isEmpty, typed.count <= reading.count else { return .none }
         var isLoose = false
         for (key, wanted) in zip(typed, reading) where key != wanted {
