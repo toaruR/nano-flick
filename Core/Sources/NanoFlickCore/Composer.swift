@@ -153,6 +153,8 @@ public final class Composer {
     private var predictions: [ConversionMemory.Prediction] = []
     /// 最初の変換と、読みを打ち終えた登録語の後ろ。
     private var firstPrediction = 1
+    /// 読みの誤りを直した候補。選んだら、直した読みで覚える。
+    private var corrections: [String: ConversionMemory.Prediction] = [:]
     /// 変換を待っている間に、前の読みの候補を選んだ。
     private var isStaleChoice = false
     private var hasAll = false
@@ -839,6 +841,10 @@ public final class Composer {
             return use(prediction.reading, as: prediction.text, isRemembered: false)
         }
         let text = candidates[selected]
+        if let correction = corrections[text] {
+            memory.use(correction.entry)
+            return use(correction.reading, as: text, isRemembered: false)
+        }
         // 英訳や絵文字などの添えものは、次も先頭に出ると邪魔になる
         guard selected < converted || text == kana || text == Kana.katakana(kana) else { return use(kana, as: text, isRemembered: false) }
         if selected > 0 || memory.text(for: kana) == text { memory.learn(kana, as: text, insteadOf: plain) }
@@ -1088,6 +1094,17 @@ public final class Composer {
             + (memory?.predictions(for: kana, converted: results[0]) ?? [])).filter { seen.insert($0.text).inserted }
         candidates.insert(contentsOf: predictions.map(\.text), at: firstPrediction)
         converted += predictions.count
+        corrections = [:]
+        if !results.isEmpty, let found = lookup?.corrections(for: kana, converted: results[0]) {
+            func add(_ items: [ConversionMemory.Prediction], at index: Int) {
+                let new = items.filter { seen.insert($0.text).inserted }
+                candidates.insert(contentsOf: new.map(\.text), at: index)
+                converted += new.count
+                for item in new { corrections[item.text] = item }
+            }
+            add(found.likely, at: firstPrediction + predictions.count)
+            add(found.others, at: converted)
+        }
         if showing, shown != candidates[0] { show(candidates[0]) } else { shown = candidates[0] }
         onUpdate?()
     }
@@ -1117,6 +1134,7 @@ public final class Composer {
         candidates = []
         converted = 0
         predictions = []
+        corrections = [:]
         firstPrediction = 1
         isStaleChoice = false
         plain = ""

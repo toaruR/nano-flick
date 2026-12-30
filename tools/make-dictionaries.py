@@ -11,9 +11,11 @@ lookup/  引くだけの表 (キー TAB …)。キーのバイト順に並べ、
 
 import collections
 import gzip
+import itertools
 import json
 import pathlib
 import re
+import struct
 import sys
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -235,6 +237,115 @@ def it():
     write_words("it", words, "一般名詞")
 
 
+# --- 読みの補正: 濁点・半濁点・小さい字の付け忘れと、定番の誤り
+
+# 定番の誤り。(打った読み, 正しい読み, 表記)
+MISTAKES = [line.split() for line in """
+こんにちわ こんにちは こんにちは
+こんばんわ こんばんは こんばんは
+ありがとお ありがとう ありがとう
+おはよお おはよう おはよう
+おめでとお おめでとう おめでとう
+ふいんき ふんいき 雰囲気
+うるおぼえ うろおぼえ うろ覚え
+とうり とおり 通り
+そのとうり そのとおり その通り
+いちよう いちおう 一応
+ぜいいん ぜんいん 全員
+げいいん げんいん 原因
+たいく たいいく 体育
+たいくかん たいいくかん 体育館
+ゆいつ ゆいいつ 唯一
+せんたっき せんたくき 洗濯機
+すいぞっかん すいぞくかん 水族館
+つずき つづき 続き
+つずく つづく 続く
+つずける つづける 続ける
+ちじむ ちぢむ 縮む
+ちかずく ちかづく 近づく
+かたずけ かたづけ 片付け
+かたずける かたづける 片付ける
+きずく きづく 気づく
+はなじ はなぢ 鼻血
+みじか みぢか 身近
+こうり こおり 氷
+とうい とおい 遠い
+おうい おおい 多い
+おうきい おおきい 大きい
+おうさか おおさか 大阪
+おうかみ おおかみ 狼
+おとおさん おとうさん お父さん
+おねいさん おねえさん お姉さん
+きのお きのう 昨日
+きょお きょう 今日
+ほんとお ほんとう 本当
+しゅみれーしょん しみゅれーしょん シミュレーション
+こみにゅけーしょん こみゅにけーしょん コミュニケーション
+あぼがど あぼかど アボカド
+ばとみんとん ばどみんとん バドミントン
+""".strip().splitlines()]
+# 付け忘れたときに打つ字。「ぱ」は「は」のほか、1 つ手前の「ば」でも止まる
+PLAIN = {**dict(zip("がぎぐげござじずぜぞだぢづでどばびぶべぼゔぁぃぅぇぉっゃゅょ",
+                    "かきくけこさしすせそたちつてとはひふへほうあいうえおつやゆよ")),
+         **{p: h + b for p, h, b in zip("ぱぴぷぺぽ", "はひふへほ", "ばびぶべぼ")}}
+
+
+def mozc_words():
+    """変換モデルに付いている辞書の、Mozc の分。読み → [(コスト, 表記)] (よく使う順)。"""
+    data = (SRC / "lexicon.dict").read_bytes()
+    if data[:8] != b"MTSMDICT":
+        sys.exit("lexicon.dict の形式が違う")
+    readings, surfaces, entries, size = struct.unpack_from("<4I", data, 20)
+    at = 64
+    tables = []
+    for count in (readings + 1, readings + 1, readings):
+        tables.append(struct.unpack_from(f"<{count}I", data, at))
+        at += 4 * count
+    pairs, at = at, at + 8 * entries
+    offsets = struct.unpack_from(f"<{surfaces + 1}I", data, at)
+    blob = at + 4 * (surfaces + 1)
+    names = blob + (size + 3) // 4 * 4
+    words = {}
+    for i in range(readings):
+        first, last = tables[1][i], tables[2][i]  # last から先は SudachiDict
+        if first < last:
+            reading = data[blob + tables[0][i]:blob + tables[0][i + 1]].decode()
+            words[reading] = sorted(
+                (cost, data[names + offsets[s]:names + offsets[s + 1]].decode())
+                for s, cost in struct.iter_unpack("<Ii", data[pairs + 8 * first:pairs + 8 * last]))
+    return words
+
+
+def corrections():
+    """打った読み TAB 正しい読み TAB 表記 TAB 印。印の * は、打った読みにもふつうの語があるもの。"""
+    words = mozc_words()
+    usual = {r: w[0][0] for r, w in words.items() if w[0][0] <= 5000}
+    # 打ちかけの語を誤りとみなさないよう、よく使う語の途中までの読み
+    starts = {r[:n] for r in usual for n in range(1, len(r))}
+    found = collections.defaultdict(list)
+    for reading, entries in words.items():
+        cost = entries[0][0]
+        if not 2 <= len(reading) <= 12 or not re.fullmatch("[ぁ-ゖー]+", reading) or reading[-1] == "っ" or cost > 4700:
+            continue
+        marks = [i for i, c in enumerate(reading) if c in PLAIN]
+        if not 1 <= len(marks) <= 5:
+            continue
+        # 同音語は 2 つまで
+        texts = [t for c, t in entries if c <= cost + 800 and (t != reading or c <= 3500)][:2]
+        for typed in map("".join, itertools.product(*[c + PLAIN.get(c, "") for c in reading])):
+            if typed == reading:
+                continue
+            own = words[typed][0][0] if typed in words else 99999
+            is_word = own < cost + 1500 or typed in starts
+            if is_word and cost > 4000 or len(typed) == 2 and cost > 3800:
+                continue
+            found[typed] += [(is_word or len(typed) == 2, cost, reading, t) for t in texts if len(t) > 1 or len(typed) > 2]
+    rows = [(typed, f"{reading}\t{text}\t") for typed, reading, text in MISTAKES]
+    for typed, items in found.items():
+        rows += [(typed, f"{reading}\t{text}\t{'*' * weak}") for weak, _, reading, text in sorted(items)[:3]]
+    write_lookup("corrections", rows)
+
+
 def medical():
     """JMED-DICT mini の .xlsx。頻度の上位 10,000 行までが人手で確かめられている。"""
     import zipfile
@@ -285,5 +396,7 @@ if have("laws-0.json"):
     laws()
 if have("IDiME.tsv"):
     it()
+if have("lexicon.dict"):
+    corrections()
 if have("jmed"):
     medical()

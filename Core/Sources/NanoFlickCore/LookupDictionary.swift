@@ -63,9 +63,9 @@ struct SortedTable {
     }
 }
 
-/// 変換エンジンの外で引く辞書。英訳、国名、絵文字、顔文字、意味、部首、英単語。無いファイルの分は何も返さない。
+/// 変換エンジンの外で引く辞書。英訳、国名、絵文字、顔文字、意味、部首、英単語、読みの補正。無いファイルの分は何も返さない。
 public final class LookupDictionary {
-    private let translations, countries, emoji, meanings, radicals, kanjiParts, english, kaomoji, emojiGroups: SortedTable?
+    private let translations, countries, emoji, meanings, radicals, kanjiParts, english, kaomoji, emojiGroups, corrections: SortedTable?
 
     public init(directory: URL) {
         func table(_ name: String) -> SortedTable? { SortedTable(url: directory.appendingPathComponent(name + ".tsv")) }
@@ -78,6 +78,7 @@ public final class LookupDictionary {
         english = table("english")
         kaomoji = table("kaomoji")
         emojiGroups = table("emoji-groups")
+        corrections = table("corrections")
     }
 
     /// 変換結果に添える候補。surfaces は上位の変換結果で、前にあるものほど優先する。
@@ -104,6 +105,14 @@ public final class LookupDictionary {
             let columns = row.split(separator: "\t")
             guard columns.count == 2, let version = Double(columns[0]), version <= maxVersion else { return nil }
             return String(columns[1])
+        }
+    }
+
+    /// 誤って打った読みを直したもの。`isWord` は、打った読みにもふつうの語がある。
+    func correctionRows(_ typed: String) -> [(reading: String, text: String, isWord: Bool)] {
+        (corrections?.values(for: typed) ?? []).compactMap { row in
+            let columns = row.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            return columns.count == 3 ? (columns[0], columns[1], columns[2] == "*") : nil
         }
     }
 

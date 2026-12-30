@@ -17,6 +17,7 @@ func makeLookup() -> LookupDictionary {
         "meanings": ["日本\t東アジアの国", "日曜\t週の最初の日"],
         "radicals": ["かける\t欠\t", "き\t木\t", "ごんべん\t言\t*", "ひへん\t日\t*", "ひへん\t火\t*", "ふるとり\t隹\t*"],
         "kanji-parts": ["語\t言五口", "誰\t言隹", "焼\t火十儿", "明\t日月"],
+        "corrections": ["がつこう\tがっこう\t学校\t", "こんにちわ\tこんにちは\tこんにちは\t", "きよう\tきょう\t今日\t*", "つこう\tつごう\t都合\t"],
         "english": ["hell\t35", "hello\t20", "help\t10", "helpful\t20", "world\t10"],
     ]
     for (name, lines) in files {
@@ -46,6 +47,19 @@ func makeLookup() -> LookupDictionary {
         #expect(lookup.extras(reading: "x", surfaces: ["y"]).isEmpty)
         #expect(lookup.meaning(of: "日本") == "東アジアの国")
         #expect(lookup.meaning(of: "日") == nil)
+    }
+
+    @MainActor @Test func correctionsKeepTheRestOfTheReading() {
+        let lookup = makeLookup()
+        func likely(_ reading: String, _ converted: String) -> [String] { lookup.corrections(for: reading, converted: converted).likely.map(\.text) }
+        #expect(likely("がつこう", "月光") == ["学校"]) // 「が」の後ろの「つこう」は直さない
+        #expect(likely("がつこうに", "月光に") == ["学校に"])
+        #expect(likely("これはがつこうから", "これは月光から") == ["これは学校から"])
+        #expect(lookup.corrections(for: "これはがつこうから", converted: "これは月光から").likely.first?.reading == "これはがっこうから")
+        // 打った読みにも語があるものは、文の中では疑わず、全体のときだけ後ろに出す
+        #expect(likely("きよう", "器用").isEmpty && likely("これはきよう", "これは器用").isEmpty)
+        #expect(lookup.corrections(for: "きよう", converted: "器用").others.map(\.text) == ["今日"])
+        #expect(likely("がっこう", "学校").isEmpty && likely("", "").isEmpty)
     }
 
     @Test func symbolGroups() {

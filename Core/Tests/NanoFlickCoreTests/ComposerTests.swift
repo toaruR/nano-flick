@@ -125,6 +125,38 @@ final class ComposerTests {
         #expect(composer.candidates == ["日本", "二本", "にほん", "ニホン"])
     }
 
+    @Test func forgottenMarksAreOfferedAsAnotherCandidate() {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        type("がつこう", composer)
+        #expect(field.marked == "<がつこう>") // 最初の変換は変えない
+        #expect(composer.candidates == ["<がつこう>", "学校", "がつこう", "ガツコウ"])
+        composer.space()
+        #expect(field.marked == "学校")
+        composer.enter()
+        #expect(field.text == "学校")
+        // 直した読みで覚え、誤った読みの最初の候補にはしない
+        #expect(memory.text(for: "がつこう") == nil)
+        #expect(memory.entries.contains { $0.reading == "がっこう" && $0.text == "学校" })
+        #expect(!memory.entries.contains { $0.reading == "がつこう" })
+    }
+
+    @Test func correctionOfAUsualWordComesAfterTheConversions() {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        type("きよう", composer, answer: false)
+        composer.receive(["器用", "起用"], for: requests.last!.id)
+        #expect(composer.candidates == ["器用", "起用", "今日", "きよう", "キヨウ"])
+    }
+
+    @Test func correctionThatIsAlreadyConvertedIsNotRepeated() {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        type("がつこう", composer, answer: false)
+        composer.receive(["月光", "学校"], for: requests.last!.id)
+        #expect(composer.candidates == ["月光", "学校", "がつこう", "ガツコウ"])
+    }
+
     @Test func oldResultIsIgnored() {
         let composer = makeComposer()
         type("にほん", composer, answer: false)
