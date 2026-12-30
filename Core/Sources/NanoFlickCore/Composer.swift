@@ -150,6 +150,8 @@ public final class Composer {
     private var trailContext: String?
     /// 前に選んだ表記を先頭に出さなかった場合の、最初の候補。
     private var plain = ""
+    /// 変換エンジンが返したまま。学習を消したあとに、候補を並べ直すのに使う。
+    private var answer: [String] = []
     /// 候補のうち、変換エンジンが返した数。
     private var converted = 0
     /// 読みの途中で出した、登録した語と前に使った語。候補の `firstPrediction` 番目から並べる。
@@ -454,6 +456,56 @@ public final class Composer {
         isWaiting = false
         shown = candidates[index]
         commit()
+    }
+
+    /// 帯の `index` 番目の候補が学習から出たものなら、その元。
+    public func learned(at index: Int) -> LearnedCandidate? {
+        guard choices.indices.contains(index) else { return nil }
+        let text = choices[index]
+        guard isComposing else { return completions.isEmpty ? LearnedCandidate(text: text, source: .next) : nil }
+        // 変換を待っている間の候補は、今の読みのものではない
+        guard let memory, !isWaiting else { return nil }
+        var found: [ConversionMemory.Entry]
+        if let clause {
+            found = memory.known(reading(of: clause, in: clauses), text)
+        } else if predictions.indices.contains(index - firstPrediction) {
+            let entry = predictions[index - firstPrediction].entry
+            found = memory.known(entry.reading, entry.text)
+        } else if let correction = corrections[text] {
+            found = memory.known(correction.entry)
+        } else {
+            let kana = String(reading)
+            found = memory.known(kana, text)
+            // 文の中の語を、覚えた表記に替えたもの
+            let kept = memory.replacing(answer.first ?? "", reading: kana, onlyKana: true)
+            let replaced = memory.replacing(kept.text, reading: kana, onlyKana: false)
+            let used = text == kept.text ? kept.used : text == replaced.text ? kept.used + replaced.used : []
+            found += used.filter { !found.contains($0) }
+        }
+        return found.isEmpty ? nil : LearnedCandidate(text: text, source: .words(found))
+    }
+
+    /// 候補の元になった学習を消し、候補を並べ直す。ふつうの変換でも出る語は、そのまま候補に残る。
+    public func forget(_ learned: LearnedCandidate) {
+        dropIfLost()
+        switch learned.source {
+        case .next:
+            guard !isComposing, continuations.contains(where: { $0.text == learned.text }) else { return }
+            links?.forget(learned.text)
+            updateContinuations()
+        case .words(let entries):
+            memory?.forget(entries)
+            guard isComposing, readingCaret == nil, !isWaiting else { break }
+            if let clause {
+                focus(clause)
+            } else {
+                let hadAll = hasAll
+                selected = nil
+                accept(answer)
+                if hadAll { loadAll() }
+            }
+        }
+        onUpdate?()
     }
 
     /// 候補の一覧を開いた。読み全体の候補をすべて加える。
@@ -1088,6 +1140,7 @@ public final class Composer {
 
     private func accept(_ results: [String], showing: Bool = true) {
         isWaiting = false
+        answer = results
         let kana = String(reading)
         var seen = Set<String>()
         hasAll = false
@@ -1154,6 +1207,7 @@ public final class Composer {
         reading = []
         nearby = []
         candidates = []
+        answer = []
         converted = 0
         predictions = []
         corrections = [:]

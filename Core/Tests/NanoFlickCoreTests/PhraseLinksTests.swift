@@ -35,6 +35,26 @@ struct PhraseLinksTests {
         #expect(next == ["つきましては"])
     }
 
+    @Test func forgottenLinkDoesNotComeBackByUndo() {
+        say("甲")
+        say("乙")
+        links.breakChain()
+        say("甲")
+        #expect(next == ["乙"])
+        links.forget("乙")
+        #expect(next.isEmpty && links.isEmpty)
+        // 次の確定を取り消すと覚え直すが、消したものは戻らない
+        let id = links.commit("丙", as: "丙")
+        links.resolve(id, phrases: [])
+        #expect(links.undo(id))
+        #expect(next.isEmpty)
+        // また続けて使えば覚える
+        say("乙")
+        links.breakChain()
+        say("甲")
+        #expect(next == ["乙"])
+    }
+
     @Test func sentencesInOneCommitAreLinked() {
         say("お世話になります。鈴木です！？よろしくお願いします")
         links.breakChain()

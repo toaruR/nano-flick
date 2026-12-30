@@ -112,6 +112,25 @@ public final class ConversionMemory {
         if entries.count != count { save() }
     }
 
+    /// 長押しで選んだ候補の元になった語を忘れる。
+    func forget(_ forgotten: [Entry]) {
+        let count = entries.count
+        entries.removeAll { entry in forgotten.contains { $0.reading == entry.reading && $0.text == entry.text } }
+        if entries.count != count { save() }
+    }
+
+    /// 覚えている中の、同じ語。
+    func known(_ reading: String, _ text: String) -> [Entry] { entries.filter { $0.reading == reading && $0.text == text } }
+
+    /// 直した候補の元になった語。直した候補は、覚えた語に助詞を付けていることがある。
+    func known(_ entry: Entry) -> [Entry] {
+        for particle in Self.particleTails where entry.reading.hasSuffix(particle) && entry.text.hasSuffix(particle) || particle.isEmpty {
+            let found = known(String(entry.reading.dropLast(particle.count)), String(entry.text.dropLast(particle.count)))
+            if !found.isEmpty { return found }
+        }
+        return []
+    }
+
     static let particles: Set = ["は", "が", "を", "に", "へ", "と", "で", "も", "の", "や", "から", "まで", "より"]
     /// 語の後ろに付く助詞。なし、長いものの順。
     static let particleTails = [""] + particles.sorted { ($0.count, $0) > ($1.count, $1) }
@@ -239,12 +258,23 @@ public final class ConversionMemory {
 
     /// かなのまま確定した語を、文の中でもかなにする (「私は」→「わたしは」)。
     public func keepingKana(_ text: String, reading: String) -> String {
-        entries.reduce(text) { Kana.isAllKana($1.text) ? Self.replace($1, in: $0, reading: reading) : $0 }
+        replacing(text, reading: reading, onlyKana: true).text
     }
 
     /// 文の中の語を、前に選んだ漢字などに替えたもの。同音語は文によって違うので、最初の候補にはしない。
     public func replacingWords(_ text: String, reading: String) -> String {
-        entries.reduce(text) { Self.replace($1, in: $0, reading: reading) }
+        replacing(text, reading: reading, onlyKana: false).text
+    }
+
+    /// 文の中の語を覚えた表記に替え、替えるのに使った語と一緒に返す。
+    func replacing(_ text: String, reading: String, onlyKana: Bool) -> (text: String, used: [Entry]) {
+        entries.reduce(into: (text, [])) { result, entry in
+            guard !onlyKana || Kana.isAllKana(entry.text) else { return }
+            let next = Self.replace(entry, in: result.text, reading: reading)
+            guard next != result.text else { return }
+            result.text = next
+            result.used.append(entry)
+        }
     }
 
     /// 語の切れ目とみなす、すぐ前の字。

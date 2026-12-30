@@ -253,6 +253,113 @@ final class ComposerTests {
         #expect(composer.candidates[1] == "弐本")
     }
 
+    /// 学習から出たその候補を消す。
+    private func forget(_ text: String, _ composer: Composer) {
+        let learned = composer.choices.firstIndex(of: text).flatMap { composer.learned(at: $0) }
+        #expect(learned != nil)
+        if let learned { composer.forget(learned) }
+    }
+
+    @Test func chosenWordCanBeForgotten() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.choose(1)
+        type("にほん", composer)
+        #expect(composer.candidates == ["二本", "日本", "にほん", "ニホン"])
+        #expect(composer.learned(at: 1) == nil && composer.learned(at: 9) == nil)
+        composer.space() // 選んでいる間に消しても、最初の変換に戻る
+        forget("二本", composer)
+        #expect(memory.isEmpty)
+        #expect(composer.candidates == ["日本", "二本", "にほん", "ニホン"])
+        #expect(composer.selected == nil && field.marked == "日本")
+        composer.enter()
+        #expect(field.text == "二本日本")
+    }
+
+    @Test func predictionCanBeForgottenAfterAParticle() {
+        memory.learn("がくしゅうもじれつ", as: "学習文字列", insteadOf: "学習文字列", isSentence: false)
+        let composer = makeComposer()
+        type("これはがく", composer, answer: false)
+        composer.receive(["これは学"], for: requests.last!.id)
+        let index = composer.candidates.firstIndex(of: "これは学習文字列")!
+        #expect(composer.learned(at: index)?.words == ["学習文字列"])
+        #expect(composer.learned(at: 0) == nil)
+        forget("これは学習文字列", composer)
+        #expect(!composer.candidates.contains("これは学習文字列") && memory.isEmpty)
+        #expect(field.marked == "これは学")
+    }
+
+    @Test func wordUsedInsideASentenceCanBeForgotten() {
+        memory.learn("わたし", as: "わたし", insteadOf: "私")
+        let composer = makeComposer()
+        type("わたしは", composer)
+        #expect(field.marked == "わたしは")
+        #expect(composer.learned(at: 0)?.words == ["わたし"])
+        forget("わたしは", composer)
+        #expect(field.marked == "私は" && memory.isEmpty)
+    }
+
+    @Test func correctedWordCanBeForgotten() {
+        openLexicon()
+        memory.learn("にほん", as: "弐本", insteadOf: "日本")
+        let composer = makeComposer()
+        type("に", composer)
+        type("の", near: "ほ", 0.3, composer)
+        type("んに", composer)
+        #expect(composer.learned(at: composer.candidates.firstIndex(of: "弐本に")!)?.words == ["弐本"])
+        forget("弐本に", composer)
+        #expect(composer.candidates.contains("日本に") && !composer.candidates.contains("弐本に"))
+        // 辞書から出た補正は、学習ではない
+        #expect(composer.learned(at: composer.candidates.firstIndex(of: "日本に")!) == nil)
+    }
+
+    @Test func registeredWordStaysWhenItsMemoryIsForgotten() {
+        let composer = makeComposer()
+        composer.dictionary.add(.init(reading: "にほん", text: "ニッポン")!)
+        type("にほん", composer)
+        #expect(composer.learned(at: 1) == nil)
+        composer.choose(1)
+        type("にほん", composer)
+        #expect(composer.candidates[0] == "ニッポン")
+        forget("ニッポン", composer)
+        #expect(composer.candidates[0] == "日本" && composer.candidates[1] == "ニッポン")
+    }
+
+    @Test func clauseWordCanBeForgotten() {
+        memory.learn("にほ", as: "二歩", insteadOf: "<にほ>")
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.moveCursor(by: -1) // <にほ><ん>
+        #expect(composer.clause == 0 && composer.learned(at: 0) == nil)
+        forget("二歩", composer)
+        #expect(composer.clause == 0 && !composer.choices.contains("二歩") && memory.isEmpty)
+    }
+
+    @Test func allCandidatesStayOpenAfterForgetting() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        composer.choose(1)
+        type("にほん", composer)
+        composer.loadAll()
+        #expect(composer.candidates.contains("弐本"))
+        forget("二本", composer)
+        #expect(composer.candidates.contains("弐本") && composer.candidates[0] == "日本")
+    }
+
+    @Test func nextPhraseCanBeForgotten() {
+        links = PhraseLinks()
+        let composer = makeComposer()
+        for text in ["にほん", "がっこう"] { type(text, composer); composer.enter() }
+        composer.insertDirectly("A")
+        composer.delete()
+        type("にほん", composer)
+        composer.enter()
+        #expect(composer.choices == ["学校"])
+        forget("学校", composer)
+        #expect(composer.choices.isEmpty && links!.isEmpty)
+        #expect(!memory.known("がっこう", "学校").isEmpty) // 語の記憶は残る
+    }
+
     @Test func oldResultIsIgnored() {
         let composer = makeComposer()
         type("にほん", composer, answer: false)

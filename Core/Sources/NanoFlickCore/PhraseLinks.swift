@@ -53,6 +53,20 @@ public final class PhraseLinks {
         var lastSentence: String?
         /// 文節に分け終えた分の、最後の文節。
         var lastPhrase: String?
+        /// 消したつながり。⌫ で確定を取り消して覚え直すときに、戻らないようにする。
+        var forgotten: [Forgotten] = []
+
+        func forgets(_ commit: Commit, _ kind: Kind, _ before: String, _ text: String) -> Bool {
+            forgotten.contains { commit.id <= $0.id && $0.kind == kind && $0.before == before && $0.text == text }
+        }
+    }
+
+    private struct Forgotten {
+        /// 消したときの、いちばん新しい確定。これより後に使えば、また覚える。
+        let id: Int
+        let kind: Kind
+        let before: String
+        let text: String
     }
 
     static let version = 1
@@ -94,6 +108,19 @@ public final class PhraseLinks {
     /// すべて忘れる。文節に分けている途中のものも、覚えない。
     public func clear() {
         restart(with: [])
+        save()
+    }
+
+    /// 今出している続きを忘れる。次に続けて使えば、また覚える。
+    func forget(_ text: String) {
+        let gone = [(Kind.sentence, state.lastSentence), (.phrase, state.lastPhrase)].compactMap { kind, before in
+            before.map { Forgotten(id: nextId, kind: kind, before: $0, text: text) }
+        }
+        func isGone(_ link: Link) -> Bool { gone.contains { $0.kind == link.kind && $0.before == link.before && $0.text == link.text } }
+        state.links.removeAll(where: isGone)
+        state.forgotten += gone
+        base.links.removeAll(where: isGone)
+        base.forgotten += gone
         save()
     }
 
@@ -159,13 +186,17 @@ public final class PhraseLinks {
             _ = Self.linkSentences(of: old, in: &base)
             _ = Self.linkPhrases(of: old, in: &base)
         }
+        // 覚え直す確定が残っていないものは、もう要らない
+        let oldest = recent.first?.id ?? .max
+        state.forgotten.removeAll { $0.id < oldest }
+        base.forgotten.removeAll { $0.id < oldest }
     }
 
     private static func linkSentences(of commit: Commit, in state: inout State) -> Bool {
         var isChanged = false
         if commit.isFirst { state.lastSentence = nil }
         for sentence in commit.sentences {
-            if let last = state.lastSentence, learn(.sentence, after: last, sentence, in: &state.links) { isChanged = true }
+            if let last = state.lastSentence, !state.forgets(commit, .sentence, last, sentence.text), learn(.sentence, after: last, sentence, in: &state.links) { isChanged = true }
             // 長い文は、次の文の手がかりとしても残さない
             state.lastSentence = sentence.reading.count <= ConversionMemory.maxReading ? sentence.text : nil
         }
@@ -177,7 +208,7 @@ public final class PhraseLinks {
         let phrases = commit.phrases ?? []
         if commit.isFirst || phrases.isEmpty { state.lastPhrase = nil }
         for phrase in phrases.map(withoutMarks) where !phrase.text.isEmpty {
-            if let last = state.lastPhrase, learn(.phrase, after: last, phrase, in: &state.links) { isChanged = true }
+            if let last = state.lastPhrase, !state.forgets(commit, .phrase, last, phrase.text), learn(.phrase, after: last, phrase, in: &state.links) { isChanged = true }
             state.lastPhrase = phrase.reading.count <= ConversionMemory.maxReading ? phrase.text : nil
         }
         return isChanged

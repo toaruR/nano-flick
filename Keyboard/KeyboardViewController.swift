@@ -34,6 +34,9 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private let eraseBar = EraseBar()
     /// ⌫ を滑らせて選んでいる、消す範囲。`text` の末尾の `count` 文字。
     private var erasing: (text: String, count: Int)?
+    private let forgetBar = ForgetBar()
+    /// 長押しして、学習から消すか尋ねている候補。
+    private var forgetting: LearnedCandidate?
     private let panel = CandidatePanel()
     private let symbols = SymbolPanel()
     private var symbolKind: SymbolKind?
@@ -90,9 +93,12 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             anchor.topAnchor.constraint(equalTo: view.topAnchor), anchor.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             anchor.leadingAnchor.constraint(equalTo: view.leadingAnchor), anchor.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        for part in [background, bar, adjustBar, eraseBar, board, panel, symbols] { view.addSubview(part) }
+        for part in [background, bar, adjustBar, eraseBar, forgetBar, board, panel, symbols] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0, near: $1) }
-        board.onPress = { [weak self] in self?.giveFeedback() }
+        board.onPress = { [weak self] in
+            self?.giveFeedback()
+            self?.stopForgetting()
+        }
         board.onSlide = { [weak self] action, steps in
             self?.composer.whenQuiet {
                 if action == .editReading {
@@ -128,9 +134,25 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
                     self?.refresh()
                 }
             }
+            list.canHold = { [weak self] in self?.composer.learned(at: $0) != nil }
+            list.onHold = { [weak self] index in
+                guard let self, let learned = self.composer.learned(at: index) else { return }
+                self.giveFeedback()
+                self.forgetting = learned
+                self.refresh()
+            }
             list.onTurn = { [weak self] pages in
                 self?.candidates.pages.turn(by: pages)
                 self?.showCandidates()
+            }
+        }
+        forgetBar.onCancel = { [weak self] in self?.stopForgetting() }
+        forgetBar.onForget = { [weak self] in
+            guard let self, let learned = self.forgetting else { return }
+            self.forgetting = nil
+            self.composer.whenQuiet { [weak self] in
+                self?.composer.forget(learned)
+                self?.refresh()
             }
         }
         bar.onExpand = { [weak self] in
@@ -206,6 +228,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         watch = nil
         composer.abandon()
         isExpanded = false
+        forgetting = nil
         closeSymbols()
         stopAdjusting()
         backgroundRetry?.invalidate()
@@ -224,6 +247,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         bar.frame = CGRect(x: area.minX, y: area.minY, width: area.width, height: Self.barHeight)
         adjustBar.frame = bar.frame
         eraseBar.frame = bar.frame
+        forgetBar.frame = bar.frame
         panel.frame = CGRect(x: area.minX, y: area.minY + Self.barHeight, width: area.width, height: max(0, area.height - Self.barHeight - 3))
         symbols.frame = panel.frame
         board.frame = CGRect(x: area.minX + 3, y: area.minY + Self.barHeight, width: area.width - 6, height: max(0, area.height - Self.barHeight - 3))
@@ -261,6 +285,12 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             next.save()
         }
         clipboard.items = [] // 同じものを読み直さない
+    }
+
+    private func stopForgetting() {
+        guard forgetting != nil else { return }
+        forgetting = nil
+        refresh()
     }
 
     private func giveFeedback() {
@@ -318,6 +348,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         bar.tintColor = hasImage ? .label : nil
         adjustBar.backgroundColor = color
         eraseBar.backgroundColor = color
+        forgetBar.backgroundColor = color
     }
 
     /// 中身 (候補の帯と盤面) の高さ。
@@ -360,7 +391,11 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
         board.apply(keys: Layouts.keys(layout, needsGlobe: needsInputModeSwitchKey, isComposing: composer.isComposing, enterLabel: enter),
                     shape: shape, letterCase: letterCase, editTarget: adjusting, selectedSlot: selectedSlot, imageOpacity: background.keyOpacity)
-        bar.isHidden = adjusting != nil || erasing != nil
+        // 尋ねている間に候補が変わったら、尋ねるのをやめる
+        if let learned = forgetting, adjusting != nil || erasing != nil || !composer.choices.contains(learned.text) { forgetting = nil }
+        bar.isHidden = adjusting != nil || erasing != nil || forgetting != nil
+        forgetBar.isHidden = forgetting == nil
+        if let forgetting { forgetBar.show(forgetting.words) }
         eraseBar.isHidden = erasing == nil
         if let erasing { eraseBar.show(erasing.text, count: erasing.count) }
         adjustBar.isHidden = adjusting == nil

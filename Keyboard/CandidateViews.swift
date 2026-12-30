@@ -63,9 +63,12 @@ private final class CandidateCell: UICollectionViewCell {
 }
 
 /// 候補を並べる。画面に見えている分だけを作るので、候補が何百あってもメモリは増えない。
-final class CandidateList: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+final class CandidateList: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
     var onChoose: ((Int) -> Void)?
     var onTurn: ((Int) -> Void)?
+    /// 長押しで消せる候補か。違えば、長く押してもふつうのタップになる。
+    var canHold: ((Int) -> Bool)?
+    var onHold: ((Int) -> Void)?
 
     private enum Item { case previous, candidate(Int), next }
 
@@ -88,6 +91,9 @@ final class CandidateList: UIView, UICollectionViewDataSource, UICollectionViewD
         list.dataSource = self
         list.delegate = self
         list.register(CandidateCell.self, forCellWithReuseIdentifier: CandidateCell.id)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
+        hold.delegate = self
+        list.addGestureRecognizer(hold)
         addSubview(list)
     }
 
@@ -115,6 +121,20 @@ final class CandidateList: UIView, UICollectionViewDataSource, UICollectionViewD
         guard list.frame != bounds else { return }
         list.frame = bounds
         flow.invalidateLayout()
+    }
+
+    private func candidate(at gesture: UIGestureRecognizer) -> Int? {
+        guard let path = list.indexPathForItem(at: gesture.location(in: list)), case .candidate(let index) = item(path.item) else { return nil }
+        return index
+    }
+
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard gesture.view === list else { return super.gestureRecognizerShouldBegin(gesture) }
+        return candidate(at: gesture).map { canHold?($0) ?? false } ?? false
+    }
+
+    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began, let index = candidate(at: gesture) { onHold?(index) }
     }
 
     /// 帯では、前後のページへ移るボタンも候補と一緒に並べる。一覧では下の段に置く。
