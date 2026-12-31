@@ -431,13 +431,18 @@ public final class Composer {
         requestConversion()
     }
 
-    /// 候補を押した。選んで確定する。文節を直している間は、その文節だけを替えて次の文節へ進む。
+    /// 途中の文節なら次へ進み、最後の文節なら全文を確定する。
     public func choose(_ index: Int) {
         dropIfLost()
         if let clause {
             guard clauseOptions.indices.contains(index) else { return }
             pick(clauseOptions[index], for: clause)
-            if clause + 1 < clauses.count { focus(clause + 1) } else { showClauses() }
+            if clause + 1 < clauses.count {
+                focus(clause + 1)
+            } else {
+                shown = joined(...clause)
+                commit()
+            }
             return
         }
         guard isComposing else {

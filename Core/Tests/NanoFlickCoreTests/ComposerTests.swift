@@ -837,6 +837,21 @@ final class ComposerTests {
         #expect(field.text == "他<んがす><き>")
     }
 
+    @Test func choosingTheLastClauseCommitsTheWholeSentence() {
+        let composer = makeComposer()
+        type("にほんがすき", composer)
+        composer.moveClause(by: 1)
+        composer.choose(1)
+        #expect(field.text.isEmpty && composer.clause == 1)
+        composer.choose(0)
+        #expect(field.text.isEmpty && composer.clause == 2)
+        composer.choose(2)
+        #expect(field.text == "別<んが>他")
+        #expect(field.marked.isEmpty && !composer.isComposing && !editor.isOpen)
+        #expect(memory.text(for: "にほ") == "別")
+        #expect(memory.text(for: "すき") == "他")
+    }
+
     @Test func deleteLeavesClausesAndTypingCommitsThem() {
         let composer = makeComposer()
         type("にほん", composer)
