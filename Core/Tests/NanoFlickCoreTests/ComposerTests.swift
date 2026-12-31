@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+import Foundation
 import Testing
 @testable import NanoFlickCore
 
@@ -195,6 +196,26 @@ final class ComposerTests {
         #expect(!composer.candidates.contains("今日は学校に行く"))
     }
 
+    @Test func dictionaryCorrectionInTheMiddleDoesNotRequireLearning() {
+        if let root = ProcessInfo.processInfo.environment["NANO_FLICK_TEST_DICTIONARIES"] {
+            lookup = LookupDictionary(directory: URL(fileURLWithPath: root, isDirectory: true))
+        } else {
+            lookup = makeLookup(extraCorrections: ["たつこ\tだっこ\t抱っこ\t"])
+        }
+        let kana = "こどもをたつこする", converted = "子供を達子する"
+        editor.split[kana] = [
+            Clause(length: 3, text: "子供"), Clause(length: 1, text: "を"),
+            Clause(length: 2, text: "達"), Clause(length: 1, text: "子"),
+            Clause(length: 2, text: "する")
+        ]
+        #expect(memory.isEmpty)
+        let composer = makeComposer()
+        type(kana, composer, answer: false)
+        composer.receive([converted], for: requests.last!.id)
+        #expect(Array(composer.candidates.prefix(2)) == [converted, "子供を抱っこする"])
+        #expect(memory.isEmpty)
+    }
+
     @Test func learnedWordWithMissingMarksIsOfferedInTheMiddleOfASentence() throws {
         let kana = "こどもをたつこする", converted = "子供を立つ子する"
         let corrected = "子供を抱っこする"
@@ -214,6 +235,23 @@ final class ComposerTests {
         #expect(memory.known("だっこ", "抱っこ").isEmpty)
     }
 
+    @Test func twoAlignedMarkCorrectionsCanBeCombined() {
+        lookup = makeLookup(extraCorrections: ["たつこ\tだっこ\t抱っこ\t"])
+        openLexicon()
+        let kana = "きようはたつこ"
+        let converted = "器用は達子"
+        editor.split[kana] = [Clause(length: 3, text: "器用"), Clause(length: 1, text: "は"),
+                              Clause(length: 2, text: "達"), Clause(length: 1, text: "子")]
+        let composer = makeComposer()
+        composer.type("き", near: NearKana("に", weight: 0.4))
+        composer.type("よ", near: NearKana("ろ", weight: 0.4))
+        type("うはたつこ", composer, answer: false)
+        composer.receive([converted], for: requests.last!.id)
+        #expect(Array(composer.candidates.prefix(2)) == [converted, "今日は抱っこ"])
+        #expect(!composer.candidates.contains("きろうは抱っこ"))
+        #expect(!composer.candidates.contains("にようは抱っこ"))
+    }
+
     /// 隣のキーのかなを添えて 1 字打つ。
     private func type(_ c: Character, near: Character, _ weight: Double, _ composer: Composer) {
         composer.type(c, near: NearKana(near, weight: weight))
@@ -223,90 +261,15 @@ final class ComposerTests {
         lexicon = makeLexicon(["にほん": [("日本", 2000)], "にのん": [("荷飲ん", 9000)], "かき": [("柿", 3000)], "あき": [("秋", 2500)], "さき": [("先", 2500)], "たき": [("滝", 2500)], "なき": [("亡き", 2500)]])
     }
 
-    @Test func kanaOfTheNextKeyIsOfferedAsAnotherCandidate() {
-        openLexicon()
-        let composer = makeComposer()
-        type("に", composer)
-        type("の", near: "ほ", 0.3, composer)
-        type("ん", composer)
-        #expect(field.marked == "<にのん>") // 最初の変換は変えない
-        #expect(requests.last!.reading == "にのん")
-        #expect(composer.candidates == ["<にのん>", "日本", "にのん", "ニノン"])
-        composer.choose(1)
-        #expect(field.text == "日本")
-        #expect(memory.text(for: "にのん") == nil)
-        #expect(memory.entries.contains { $0.reading == "にほん" && $0.text == "日本" })
-        #expect(!memory.entries.contains { $0.reading == "にのん" })
-    }
-
-    @Test func nextKeyIsTriedInsideASentence() {
-        openLexicon()
-        let composer = makeComposer()
-        type("わたしは", composer)
-        type("に", composer)
-        type("の", near: "ほ", 0.3, composer)
-        type("んに", composer, answer: false)
-        composer.receive(["私はニノンに"], for: requests.last!.id)
-        #expect(composer.candidates[1] == "私は日本に")
-    }
-
-    @Test func wordAsTypedKeepsTheNextKeyBehindTheConversions() {
-        openLexicon()
-        let composer = makeComposer()
-        type("か", near: "あ", 0.3, composer)
-        composer.type("き")
-        composer.receive(["柿", "牡蠣"], for: requests.last!.id)
-        #expect(composer.candidates == ["柿", "牡蠣", "秋", "かき", "カキ"])
-    }
-
-    @Test func nextKeyFollowsEdits() {
-        openLexicon()
-        let composer = makeComposer()
-        type("に", composer)
-        type("の", near: "ほ", 0.3, composer)
-        type("ん", composer)
-        composer.delete()
-        composer.delete()
-        type("のん", composer) // 打ち直した字には残らない
-        #expect(!composer.candidates.contains("日本"))
-        composer.enter()
-
-        type("に", composer)
-        type("の", near: "ほ", 0.3, composer)
-        type("ん", composer)
-        #expect(composer.candidates.contains("日本"))
-        composer.editReading() // 読みを見て直したら、もう疑わない
-        composer.placeReadingCaret(0)
-        composer.type("あ")
-        composer.delete()
-        composer.space()
-        #expect(!composer.candidates.contains("日本"))
-    }
-
-    @Test func modifiedKanaForgetsTheNextKey() {
-        lexicon = makeLexicon(["あき": [("秋", 2500)]])
-        let composer = makeComposer()
-        type("か", near: "あ", 0.3, composer)
-        composer.modifyLast()
-        type("き", composer)
-        #expect(composer.reading == ["が", "き"] && !composer.candidates.contains("秋"))
-    }
-
-    @Test func atMostThreeKanaAreReplacedOneAtATime() {
-        lexicon = makeLexicon(["かあああ": [("一", 2000)], "あかああ": [("二", 2000)], "ああかあ": [("三", 2000)], "あああか": [("四", 2000)], "かかああ": [("五", 2000)]])
-        let composer = makeComposer()
-        for i in 1...4 { type("あ", near: "か", Double(i) * 0.05, composer) }
-        #expect(composer.candidates == ["<ああああ>", "四", "三", "二", "ああああ", "アアアア"])
-    }
-
-    @Test func learnedWordsAreFoundWithTheNextKey() {
+    @Test func adjacentKeyIsNeverUsedForAReadingCorrection() {
         openLexicon()
         memory.learn("にほん", as: "弐本", insteadOf: "日本")
         let composer = makeComposer()
         type("に", composer)
         type("の", near: "ほ", 0.3, composer)
         type("ん", composer)
-        #expect(composer.candidates[1] == "弐本")
+        #expect(requests.last!.reading == "にのん")
+        #expect(composer.candidates == ["<にのん>", "にのん", "ニノン"])
     }
 
     /// 学習から出たその候補を消す。
@@ -355,18 +318,19 @@ final class ComposerTests {
         #expect(field.marked == "私は" && memory.isEmpty)
     }
 
-    @Test func correctedWordCanBeForgotten() {
-        openLexicon()
-        memory.learn("にほん", as: "弐本", insteadOf: "日本")
+    @Test func correctedWordCanBeForgotten() throws {
+        lookup = makeLookup(extraCorrections: ["たつこ\tだっこ\t抱っこ\t"])
+        memory.learn("だっこ", as: "だっ子", insteadOf: "抱っこ")
+        editor.split["たつこする"] = [Clause(length: 3, text: "田子"), Clause(length: 2, text: "する")]
         let composer = makeComposer()
-        type("に", composer)
-        type("の", near: "ほ", 0.3, composer)
-        type("んに", composer)
-        #expect(composer.learned(at: composer.candidates.firstIndex(of: "弐本に")!)?.words == ["弐本"])
-        forget("弐本に", composer)
-        #expect(composer.candidates.contains("日本に") && !composer.candidates.contains("弐本に"))
-        // 辞書から出た補正は、学習ではない
-        #expect(composer.learned(at: composer.candidates.firstIndex(of: "日本に")!) == nil)
+        type("たつこする", composer, answer: false)
+        composer.receive(["田子する"], for: requests.last!.id)
+        let learnedIndex = try #require(composer.candidates.firstIndex(of: "だっ子する"))
+        #expect(composer.learned(at: learnedIndex)?.words == ["だっ子"])
+        forget("だっ子する", composer)
+        #expect(!composer.candidates.contains("だっ子する"))
+        let dictionaryIndex = try #require(composer.candidates.firstIndex(of: "抱っこする"))
+        #expect(composer.learned(at: dictionaryIndex) == nil)
     }
 
     @Test func registeredWordStaysWhenItsMemoryIsForgotten() {

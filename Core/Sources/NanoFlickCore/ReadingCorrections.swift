@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-/// 濁点や小さい字の付け忘れ、定番の誤り、隣のキーの押し間違いを直した候補 (「がつこう」→「学校」)。打った読みは変えない。
+/// 濁点・半濁点・小書きの違いを直した候補 (「がつこう」→「学校」)。打った読みは変えない。
 struct ReadingCorrections {
     /// 打った読みがふつうの語ではないもの。前のほうに出す。
     var likely: [ConversionMemory.Prediction] = []
@@ -17,6 +17,7 @@ struct ReadingCorrections {
     struct ClauseMatch: Sendable {
         let start, end: Int
         let entry: ConversionMemory.Entry
+        var weak: Bool = false
     }
 
     /// 変換の区切りと照合し、前後の表記を残す。誤った読みが複数の区切りに分かれることもある。
@@ -36,12 +37,28 @@ struct ReadingCorrections {
         guard offset == kana.count else { return [] }
         var seen: Set<String> = [converted]
         var found: [ConversionMemory.Prediction] = []
-        for match in matches {
-            guard let start = offsets[match.start], let end = offsets[match.end] else { continue }
-            let text = String(converted[..<start]) + match.entry.text + String(converted[end...])
-            guard seen.insert(text).inserted else { continue }
-            let corrected = String(kana[..<match.start]) + match.entry.reading + String(kana[match.end...])
-            found.append(.init(text: text, reading: corrected, entry: match.entry))
+        let aligned = matches.filter { offsets[$0.start] != nil && offsets[$0.end] != nil }
+        let strong = aligned.filter { !$0.weak }
+        func add(_ parts: [ClauseMatch], origin: ClauseMatch) {
+            var text = "", corrected = "", previous = 0
+            for part in parts.sorted(by: { $0.start < $1.start }) {
+                text += String(converted[offsets[previous]!..<offsets[part.start]!]) + part.entry.text
+                corrected += String(kana[previous..<part.start]) + part.entry.reading
+                previous = part.end
+            }
+            text += converted[offsets[previous]!...]
+            corrected += String(kana[previous...])
+            if seen.insert(text).inserted { found.append(.init(text: text, reading: corrected, entry: origin.entry)) }
+        }
+        var combined: [ClauseMatch] = []
+        for match in strong + aligned.filter(\.weak) {
+            if !combined.contains(where: { $0.start < match.end && match.start < $0.end }) {
+                combined.append(match)
+            }
+        }
+        if let origin = strong.first, combined.count > 1 { add(combined, origin: origin) }
+        for match in strong {
+            add([match], origin: match)
             if found.count == maxTails { break }
         }
         return found
@@ -58,10 +75,16 @@ extension LookupDictionary {
         for start in 0...kana.count - ReadingCorrections.minTail {
             let last = min(kana.count, start + ReadingCorrections.maxWord)
             for end in (start + ReadingCorrections.minTail...last).reversed() where start > 0 || end < kana.count {
-                for row in correctionRows(String(kana[start..<end])) where !row.isWord {
+                let typed = kana[start..<end]
+                for row in correctionRows(String(typed)) {
+                    // ふつうの読みに濁点を足すと「きょう」が「ぎょう」に変わるため、組み合わせるのは小書きだけ。
+                    if row.isWord && (row.reading.count != typed.count ||
+                        !zip(typed, row.reading).allSatisfy({ $0 == $1 || "ぁぃぅぇぉっゃゅょ".contains($1) })) {
+                        continue
+                    }
                     let entry = ConversionMemory.Entry(reading: row.reading, text: row.text, plain: row.text,
                                                        isChosen: false, isSentence: false)
-                    matches.append(.init(start: start, end: end, entry: entry))
+                    matches.append(.init(start: start, end: end, entry: entry, weak: row.isWord))
                 }
             }
         }

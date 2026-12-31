@@ -5,7 +5,7 @@ import Testing
 @testable import NanoFlickCore
 
 /// 小さな辞書を置いたフォルダー。
-func makeLookup() -> LookupDictionary {
+func makeLookup(extraCorrections: [String] = []) -> LookupDictionary {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Lookup-\(UUID().uuidString)")
     try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let files = [
@@ -17,7 +17,7 @@ func makeLookup() -> LookupDictionary {
         "meanings": ["日本\t東アジアの国", "日曜\t週の最初の日"],
         "radicals": ["かける\t欠\t", "き\t木\t", "ごんべん\t言\t*", "ひへん\t日\t*", "ひへん\t火\t*", "ふるとり\t隹\t*"],
         "kanji-parts": ["語\t言五口", "誰\t言隹", "焼\t火十儿", "明\t日月"],
-        "corrections": ["がつこう\tがっこう\t学校\t", "こんにちわ\tこんにちは\tこんにちは\t", "きよう\tきょう\t今日\t*", "つこう\tつごう\t都合\t"],
+        "corrections": ["がつこう\tがっこう\t学校\t", "きよう\tきょう\t今日\t*", "つこう\tつごう\t都合\t"] + extraCorrections,
         "english": ["hell\t35", "hello\t20", "help\t10", "helpful\t20", "world\t10"],
     ]
     for (name, lines) in files {

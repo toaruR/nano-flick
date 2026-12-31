@@ -1165,12 +1165,7 @@ public final class Composer {
         converted += predictions.count
         corrections = [:]
         if !results.isEmpty {
-            var found = lookup?.corrections(for: kana, converted: results[0]) ?? ReadingCorrections()
-            if let lexicon {
-                let near = ReadingCorrections.nearKeys(reading, nearby, converted: results[0], lexicon: lexicon, memory: memory)
-                found.likely += near.likely
-                found.others += near.others
-            }
+            let found = lookup?.corrections(for: kana, converted: results[0]) ?? ReadingCorrections()
             func add(_ items: [ConversionMemory.Prediction], at index: Int) {
                 let new = items.filter { seen.insert($0.text).inserted }
                 candidates.insert(contentsOf: new.map(\.text), at: index)
