@@ -1196,13 +1196,17 @@ public final class Composer {
         candidates = first + (english + extras(kana, results)).filter { seen.insert($0).inserted }
         candidates.insert(contentsOf: found, at: firstPrediction)
         if !results.isEmpty { converted += found.count }
+        let wholeLearned = results.isEmpty ? [] : (memory?.wholeCorrections(for: kana) ?? [])
+        let wholeLearnedTexts = Set(wholeLearned.map(\.text))
         predictions = results.isEmpty ? [] : (dictionary.predictions(for: kana, converted: results[0])
-            + (memory?.predictions(for: kana, converted: results[0]) ?? [])).filter { seen.insert($0.text).inserted }
+            + (memory?.predictions(for: kana, converted: results[0]) ?? []))
+            .filter { !wholeLearnedTexts.contains($0.text) && seen.insert($0.text).inserted }
         candidates.insert(contentsOf: predictions.map(\.text), at: firstPrediction)
         converted += predictions.count
         corrections = [:]
         if !results.isEmpty {
-            let found = lookup?.corrections(for: kana, converted: results[0]) ?? ReadingCorrections()
+            let found = ReadingCorrections.forConversion(
+                lookup: lookup, lexicon: lexicon, memory: memory, typed: kana, converted: results[0])
             func add(_ items: [ConversionMemory.Prediction], at index: Int) {
                 let new = items.filter { seen.insert($0.text).inserted }
                 candidates.insert(contentsOf: new.map(\.text), at: index)

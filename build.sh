@@ -82,7 +82,11 @@ for f in Dictionaries/words/*.tsv.gz; do
   pairs+=("$ROOT/build/words/$name.tsv" "$ROOT/build/Dictionaries/$name.mdict")
 done
 (cd "$E" && env -u IPHONEOS_DEPLOYMENT_TARGET cargo run --release --locked -p mitsume-core --example nano-pack -- "${pairs[@]}")
-for f in Dictionaries/lookup/*.tsv.gz; do gunzip -c "$f" > "build/Dictionaries/$(basename "$f" .gz)"; done
+for f in Dictionaries/lookup/*.tsv.gz; do
+  [[ "$(basename "$f")" == "corrections.tsv.gz" ]] && continue
+  gunzip -c "$f" > "build/Dictionaries/$(basename "$f" .gz)"
+done
+python3 tools/build-reading-index.py model/lexicon.dict build/words build/Dictionaries/reading-index.bin
 cp Dictionaries/radicals.tsv build/Dictionaries/
 cp "$E/target/$TARGET/release/libmitsume_ggml.a" build/lib/
 
@@ -96,6 +100,7 @@ test -s "$APP/PlugIns/Keyboard.appex/model/lexicon.dict"
 test -s "$APP/Assets.car"
 test -s "$APP/Licenses/mozc.txt"
 test -s "$APP/PlugIns/Keyboard.appex/Dictionaries/jmdict.mdict"
+test -s "$APP/PlugIns/Keyboard.appex/Dictionaries/reading-index.bin"
 test -s "$APP/PlugIns/Keyboard.appex/Dictionaries/translations.tsv"
 codesign --force --sign - "$APP/PlugIns/Keyboard.appex"
 codesign --force --sign - "$APP"

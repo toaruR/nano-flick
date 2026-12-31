@@ -34,6 +34,47 @@ public final class Lexicon {
         guard surfaceText + field(9) <= data.count else { return nil }
     }
 
+    /// 読みの総数。
+    var readingCount: Int { count }
+
+    /// 番号 `id` の読み文字列。
+    func reading(at id: Int) -> String? {
+        guard (0..<count).contains(id) else { return nil }
+        return data.withUnsafeBytes { bytes in
+            String(decoding: bytes[range(readings, readingText, id, bytes)], as: UTF8.self)
+        }
+    }
+
+    /// 番号 `id` の Mozc 表記とコスト。`maxCost` 以下のものだけを返す。
+    func mozcEntries(at id: Int, maxCost: Int32 = .max) -> [(surface: String, cost: Int32)] {
+        guard (0..<count).contains(id) else { return [] }
+        return data.withUnsafeBytes { bytes in
+            let first = number(firsts + 4 * id, bytes), last = number(lasts + 4 * id, bytes)
+            guard first < last else { return [] }
+            var found: [(surface: String, cost: Int32)] = []
+            found.reserveCapacity(last - first)
+            for entry in first..<last {
+                let cost = Int32(littleEndian: bytes.loadUnaligned(fromByteOffset: entries + 8 * entry + 4, as: Int32.self))
+                if cost > maxCost { continue }
+                let surfaceId = number(entries + 8 * entry, bytes)
+                let surface = String(decoding: bytes[range(surfaces, surfaceText, surfaceId, bytes)], as: UTF8.self)
+                found.append((surface, cost))
+            }
+            return found
+        }
+    }
+
+    /// その読みの Mozc 最小コスト。登録がなければ nil。
+    func minMozcCost(for reading: String) -> Int32? {
+        let key = Array(reading.utf8)
+        guard !key.isEmpty else { return nil }
+        return data.withUnsafeBytes { bytes in
+            let at = lowerBound(key, bytes)
+            guard at < count, bytes[range(readings, readingText, at, bytes)].elementsEqual(key) else { return nil }
+            return best(at, bytes)?.cost
+        }
+    }
+
     /// その読みでいちばんよく使う語。
     func word(for reading: String) -> String? {
         let key = Array(reading.utf8)

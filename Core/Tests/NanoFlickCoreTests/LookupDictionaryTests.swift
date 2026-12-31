@@ -106,6 +106,63 @@ func makeLookup(extraCorrections: [String] = []) -> LookupDictionary {
         #expect(lookup.completions(of: "help") == ["helpful"])
     }
 
+    @MainActor @Test func readingIndexMatchesBaseAndCorrectionRules() throws {
+        let lexicon = try #require(makeLexicon([
+            "がっこう": [("学校", 3000)],
+            "つくっ": [("作っ", 3200)],
+            "きょう": [("今日", 2500)],
+            "きよう": [("器用", 3200)],
+            "あいぴーしーしー": [("IPCC", 4000)],
+        ]))
+        let indexData = ReadingIndex.buildData(lexicon: lexicon, extraWords: [
+            ("でばっぐ", ["デバッグ"]),
+        ])
+        let index = try #require(ReadingIndex(data: indexData))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Index-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let lookup = LookupDictionary(directory: dir, lexicon: lexicon, readingIndex: index)
+
+        let base = ReadingCorrections.forConversion(lookup: lookup, lexicon: lexicon, memory: nil,
+                                                    typed: "つくつて", converted: "つくつて")
+        #expect(base.likely.contains { $0.reading == "つくって" && $0.text == "作って" })
+        let school = ReadingCorrections.forConversion(lookup: lookup, lexicon: lexicon, memory: nil,
+                                                      typed: "かつこう", converted: "かつこう")
+        #expect(school.likely.contains { $0.reading == "がっこう" && $0.text == "学校" })
+        let wrong = ReadingCorrections.forConversion(lookup: lookup, lexicon: lexicon, memory: nil,
+                                                     typed: "ぱつこう", converted: "ぱつこう")
+        #expect(!wrong.likely.contains { $0.text == "学校" })
+        let extra = ReadingCorrections.forConversion(lookup: lookup, lexicon: lexicon, memory: nil,
+                                                     typed: "てはつく", converted: "てはつく")
+        #expect(extra.likely.contains { $0.reading == "でばっぐ" && $0.text == "デバッグ" })
+
+        let weak = lookup.corrections(for: "きよう", converted: "器用")
+        #expect(weak.likely.isEmpty && weak.others.contains { $0.reading == "きょう" && $0.text == "今日" })
+        let handakuten = lookup.corrections(for: "あいびーしーしー", converted: "あいびーしーしー")
+        #expect(handakuten.likely.contains { $0.reading == "あいぴーしーしー" && $0.text == "IPCC" })
+
+        if let root = ProcessInfo.processInfo.environment["NANO_FLICK_TEST_DICTIONARIES"] {
+            let realDir = URL(fileURLWithPath: root, isDirectory: true)
+            let realLexiconURL = realDir.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("model/lexicon.dict")
+            if let realLexicon = Lexicon(url: realLexiconURL) {
+                let realLookup = LookupDictionary(directory: realDir, lexicon: realLexicon)
+                #expect(ReadingCorrections.forConversion(lookup: realLookup, lexicon: realLexicon, memory: nil,
+                                                         typed: "つくつて", converted: "つくつて")
+                    .likely.contains { $0.reading == "つくって" && $0.text == "作って" })
+                #expect(ReadingCorrections.forConversion(lookup: realLookup, lexicon: realLexicon, memory: nil,
+                                                         typed: "かつこう", converted: "かつこう")
+                    .likely.contains { $0.reading == "がっこう" && $0.text == "学校" })
+                #expect(!ReadingCorrections.forConversion(lookup: realLookup, lexicon: realLexicon, memory: nil,
+                                                          typed: "ぱつこう", converted: "ぱつこう")
+                    .likely.contains { $0.text == "学校" })
+                #expect(realLookup.corrections(for: "たつこ", converted: "たつこ")
+                    .likely.contains { $0.reading == "だっこ" && $0.text == "抱っこ" })
+                #expect(realLookup.corrections(for: "きよう", converted: "器用")
+                    .others.contains { $0.reading == "きょう" && $0.text == "今日" })
+            }
+        }
+    }
+
     @Test func missingFilesAreFine() {
         let lookup = LookupDictionary(directory: URL(fileURLWithPath: "/nowhere"))
         #expect(lookup.extras(reading: "にほん", surfaces: ["日本"]).isEmpty)

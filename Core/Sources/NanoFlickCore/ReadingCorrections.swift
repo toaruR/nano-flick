@@ -14,6 +14,32 @@ struct ReadingCorrections {
     /// 訂正表の生成時に許している読みの最長の長さ。
     static let maxWord = 12
 
+    /// 読み全体の変換向け補正。学習済みの語、既存の補正、通常辞書の複数付け忘れと促音活用を合わせる。
+    @MainActor
+    static func forConversion(lookup: LookupDictionary?, lexicon: Lexicon?, memory: ConversionMemory?,
+                              typed: String, converted: String) -> ReadingCorrections {
+        let existing = lookup?.corrections(for: typed, converted: converted) ?? ReadingCorrections()
+        var result = ReadingCorrections()
+        result.likely += memory?.wholeCorrections(for: typed) ?? []
+        result.likely += existing.likely
+
+        var matches = lookup?.baseMatches(typed, suffix: "", lexicon: lexicon) ?? []
+        if typed.count > 2, let last = typed.last, last == "て" || last == "た" {
+            matches += lookup?.baseMatches(String(typed.dropLast()), suffix: String(last), lexicon: lexicon) ?? []
+        }
+        var seenReadings = Set<String>()
+        var seenTexts = Set((result.likely + existing.others).map(\.text))
+        var count = 0
+        for item in matches {
+            guard seenTexts.insert(item.text).inserted, seenReadings.insert(item.reading).inserted else { continue }
+            result.likely.append(item)
+            count += 1
+            if count == 3 { break }
+        }
+        result.others = existing.others
+        return result
+    }
+
     struct ClauseMatch: Sendable {
         let start, end: Int
         let entry: ConversionMemory.Entry

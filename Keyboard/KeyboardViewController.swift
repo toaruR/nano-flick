@@ -8,10 +8,10 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     /// 画面を開き直してもモデルを読み直さないように、プロセスで 1 つだけ持つ。
     private static let engine = NanoEngine()
     private static let dictionaries = Bundle(for: KeyboardViewController.self).bundleURL.appendingPathComponent("Dictionaries")
-    private static let lookup = LookupDictionary(directory: dictionaries)
     private static let model = Bundle(for: KeyboardViewController.self).bundleURL.appendingPathComponent("model")
     /// 隣のキーのかなに替えた読みが語になるかを調べる。
     private static let lexicon = Lexicon(url: model.appendingPathComponent("lexicon.dict"))
+    private static let lookup = LookupDictionary(directory: dictionaries, lexicon: lexicon)
     private static let memoryKey = "conversions"
     /// 前に選んだ表記。キーボード自身の領域に保存する。
     private static let memory: ConversionMemory = {

@@ -250,18 +250,35 @@ public final class ConversionMemory {
         return found
     }
 
+    /// 読み全体が印の付け忘れに一致する、学習済みの語。
+    func wholeCorrections(for typed: String) -> [Prediction] {
+        let count = typed.count
+        var seen = Set<String>()
+        return matches(typed).compactMap { entry in
+            guard entry.reading.count == count, seen.insert(entry.text).inserted else { return nil }
+            return Prediction(text: entry.text, reading: entry.reading, entry: entry)
+        }
+    }
+
     private enum Match { case exact, loose, none }
+
+    /// 付け忘れた印の数。打った印と辞書の印が違うときは nil。
+    nonisolated static func omissions(typed: ArraySlice<Character>, reading: ArraySlice<Character>) -> Int? {
+        guard typed.count == reading.count else { return nil }
+        var omitted = 0
+        for (key, wanted) in zip(typed, reading) where key != wanted {
+            guard Kana.base(of: wanted)?.0 == key else { return nil }
+            omitted += 1
+        }
+        return omitted
+    }
 
     /// 濁点、半濁点、小さい字は、付けずに打っても同じとみなす (「たつこ」→「だっこ」)。付けて打った字は、そのとおりに探す。
     private static func match(_ typed: ArraySlice<Character>, _ reading: [Character]) -> Match {
-        guard !typed.isEmpty, typed.count <= reading.count else { return .none }
-        var isLoose = false
-        for (key, wanted) in zip(typed, reading) where key != wanted {
-            guard Kana.base(of: wanted)?.0 == key else { return .none }
-            isLoose = true
-        }
+        guard !typed.isEmpty, typed.count <= reading.count,
+              let omitted = omissions(typed: typed, reading: reading[..<typed.count]) else { return .none }
         // 読みを打ち終えたら、ふつうの変換に任せる
-        return isLoose ? .loose : typed.count < reading.count ? .exact : .none
+        return omitted > 0 ? .loose : typed.count < reading.count ? .exact : .none
     }
 
     public var isEmpty: Bool { entries.isEmpty }

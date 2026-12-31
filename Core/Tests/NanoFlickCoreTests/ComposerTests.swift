@@ -170,6 +170,55 @@ final class ComposerTests {
         #expect(field.text.isEmpty)
     }
 
+    @Test func conversionOffersDictionaryCorrectionsForOmittedMarks() throws {
+        let builtLexicon = try #require(makeLexicon([
+            "がっこう": [("学校", 3000)],
+            "つくっ": [("作っ", 3200)],
+        ]))
+        let index = try #require(ReadingIndex(data: ReadingIndex.buildData(lexicon: builtLexicon)))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ComposerIndex-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        lexicon = builtLexicon
+        lookup = LookupDictionary(directory: dir, lexicon: builtLexicon, readingIndex: index)
+
+        let composer = makeComposer()
+        type("つくつて", composer)
+        #expect(field.marked == "<つくつて>")
+        composer.space()
+        #expect(field.marked == "作って")
+        composer.enter()
+        #expect(field.text == "作って")
+
+        field.text = ""
+        type("かつこう", composer)
+        #expect(field.marked == "<かつこう>")
+        composer.space()
+        #expect(field.marked == "学校")
+        composer.enter()
+        #expect(field.text == "学校")
+
+        field.text = ""
+        type("ぱつこう", composer)
+        #expect(!composer.candidates.contains("学校"))
+    }
+
+    @Test func conversionOffersLongLearnedCorrectionAndKeepsItsSource() throws {
+        let typed = "ちゆつはちやつふす", reading = "ちゅっぱちゃっぷす", text = "チュッパチャップス"
+        #expect(memory.wholeCorrections(for: typed).isEmpty)
+        memory.learn(reading, as: text, insteadOf: text)
+
+        let composer = makeComposer()
+        type(typed, composer)
+        #expect(field.marked == "<\(typed)>")
+        composer.space()
+        #expect(field.marked == text)
+        let index = try #require(composer.choices.firstIndex(of: text))
+        let learned = try #require(composer.learned(at: index))
+        #expect(learned.words == [text])
+        composer.forget(learned)
+        #expect(!composer.candidates.contains(text))
+    }
+
     @Test func forgottenMarksAreOfferedAsAnotherCandidate() {
         lookup = makeLookup()
         let composer = makeComposer()
@@ -241,7 +290,11 @@ final class ComposerTests {
 
     @Test func dictionaryCorrectionInTheMiddleDoesNotRequireLearning() {
         if let root = ProcessInfo.processInfo.environment["NANO_FLICK_TEST_DICTIONARIES"] {
-            lookup = LookupDictionary(directory: URL(fileURLWithPath: root, isDirectory: true))
+            let dir = URL(fileURLWithPath: root, isDirectory: true)
+            let modelLexicon = dir.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("model/lexicon.dict")
+            lexicon = Lexicon(url: modelLexicon)
+            lookup = LookupDictionary(directory: dir, lexicon: lexicon)
         } else {
             lookup = makeLookup(extraCorrections: ["たつこ\tだっこ\t抱っこ\t"])
         }

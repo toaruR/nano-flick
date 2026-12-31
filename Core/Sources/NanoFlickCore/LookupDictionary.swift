@@ -66,8 +66,15 @@ struct SortedTable {
 /// 変換エンジンの外で引く辞書。英訳、国名、絵文字、顔文字、意味、部首、英単語、読みの補正。無いファイルの分は何も返さない。
 public final class LookupDictionary {
     private let translations, countries, emoji, meanings, radicals, kanjiParts, english, kaomoji, emojiGroups, corrections: SortedTable?
+    private let readingIndex: ReadingIndex?
+    private let lexicon: Lexicon?
 
-    public init(directory: URL) {
+    public convenience init(directory: URL, lexicon: Lexicon? = nil) {
+        self.init(directory: directory, lexicon: lexicon,
+                  readingIndex: ReadingIndex(url: directory.appendingPathComponent("reading-index.bin")))
+    }
+
+    init(directory: URL, lexicon: Lexicon?, readingIndex: ReadingIndex?) {
         func table(_ name: String) -> SortedTable? { SortedTable(url: directory.appendingPathComponent(name + ".tsv")) }
         translations = table("translations")
         countries = table("countries")
@@ -79,6 +86,8 @@ public final class LookupDictionary {
         kaomoji = table("kaomoji")
         emojiGroups = table("emoji-groups")
         corrections = table("corrections")
+        self.lexicon = lexicon
+        self.readingIndex = readingIndex
     }
 
     /// 変換結果に添える候補。surfaces は上位の変換結果で、前にあるものほど優先する。
@@ -110,10 +119,19 @@ public final class LookupDictionary {
 
     /// 誤って打った読みを直したもの。`isWord` は、打った読みにもふつうの語がある。
     func correctionRows(_ typed: String) -> [(reading: String, text: String, isWord: Bool)] {
-        (corrections?.values(for: typed) ?? []).compactMap { row in
+        if let readingIndex, let lexicon {
+            return readingIndex.correctionRows(typed: typed, lexicon: lexicon)
+        }
+        return (corrections?.values(for: typed) ?? []).compactMap { row in
             let columns = row.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             return columns.count == 3 ? (columns[0], columns[1], columns[2] == "*") : nil
         }
+    }
+
+    /// 印を省いた読み全体に一致する通常辞書の語。
+    @MainActor
+    func baseMatches(_ typed: String, suffix: String = "", lexicon overrideLexicon: Lexicon? = nil) -> [ConversionMemory.Prediction] {
+        readingIndex?.baseMatches(typed: typed, suffix: suffix, lexicon: overrideLexicon ?? lexicon) ?? []
     }
 
     func meaning(of surface: String) -> String? { meanings?.values(for: surface).first }
