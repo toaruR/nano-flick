@@ -32,6 +32,8 @@ public struct Clause: Sendable, Equatable {
     public var text: String
     /// 別の表記を選んだときの、元の表記。
     var plain: String?
+    /// 補正候補を選んだときに学習に使う読み。
+    var correctedReading: String?
 
     public init(length: Int, text: String) {
         self.length = length
@@ -96,6 +98,7 @@ public final class Composer {
     /// 直している文節。
     public private(set) var clause: Int?
     private var clauseOptions: [String] = []
+    private var clauseCorrections: [String: ConversionMemory.Prediction] = [:]
     /// 読みを直している間の、読みの中のカーソル。入力欄には変換前のかなを見せる。
     public private(set) var readingCaret: Int?
     public var onUpdate: (() -> Void)?
@@ -413,7 +416,7 @@ public final class Composer {
         let head = joined(...clause), rest = clauses[(clause + 1)...].map(\.text).joined()
         let left = Array(reading.dropFirst(clauses[...clause].reduce(0) { $0 + $1.length }))
         let before = context + head
-        let kana = String(reading.dropLast(left.count)), leftNearby = Array(nearby.suffix(left.count))
+        let kana = learnedReading(through: clause), leftNearby = Array(nearby.suffix(left.count))
         learnClauses(through: clause)
         let id = link(kana, as: head)
         if let id, let memory { links?.resolve(id, phrases: memory.phrases(kana, as: head, clauses: Array(clauses[...clause]))) }
@@ -467,7 +470,8 @@ public final class Composer {
         guard let memory, !isWaiting else { return nil }
         var found: [ConversionMemory.Entry]
         if let clause {
-            found = memory.known(reading(of: clause, in: clauses), text)
+            let kana = clauseCorrections[text]?.reading ?? reading(of: clause, in: clauses)
+            found = memory.known(kana, text)
         } else if predictions.indices.contains(index - firstPrediction) {
             let entry = predictions[index - firstPrediction].entry
             found = memory.known(entry.reading, entry.text)
@@ -648,6 +652,13 @@ public final class Composer {
         let registered = dictionary.texts(for: kana).filter { $0 != clauses[index].text }
         clauseOptions.removeAll(where: registered.contains)
         clauseOptions.insert(contentsOf: registered, at: clauseOptions.firstIndex(of: clauses[index].text)! + 1)
+        clauseCorrections = [:]
+        if let found = lookup?.corrections(for: kana, converted: clauses[index].text, focused: true) {
+            var seen = Set(clauseOptions)
+            let added = (found.likely + found.others).filter { seen.insert($0.text).inserted }
+            clauseOptions.insert(contentsOf: added.map(\.text), at: clauseOptions.firstIndex(of: clauses[index].text)! + 1 + registered.count)
+            for item in added { clauseCorrections[item.text] = item }
+        }
         clauseOptions += extras(kana, clauseOptions).filter { !clauseOptions.contains($0) }
         showClauses()
     }
@@ -663,6 +674,7 @@ public final class Composer {
     }
 
     private func pick(_ text: String, for index: Int) {
+        if text != clauses[index].text { clauses[index].correctedReading = clauseCorrections[text]?.reading }
         clauses[index].plain = clauses[index].plain ?? clauses[index].text
         clauses[index].text = text
     }
@@ -683,6 +695,7 @@ public final class Composer {
         clauses = []
         clause = nil
         clauseOptions = []
+        clauseCorrections = [:]
         editor?.closeClauses()
     }
 
@@ -886,8 +899,8 @@ public final class Composer {
             breakChain()
             return nil
         }
-        let kana = String(reading)
         if !clauses.isEmpty {
+            let kana = learnedReading(through: clauses.count - 1)
             let text = clauses.map(\.text).joined()
             if text != plain { memory.learn(kana, as: text, insteadOf: plain, isSentence: clauses.count > 1) }
             memory.use(kana, as: text, clauses: clauses)
@@ -896,6 +909,7 @@ public final class Composer {
             if let id { links?.resolve(id, phrases: memory.phrases(kana, as: text, clauses: clauses)) }
             return id
         }
+        let kana = String(reading)
         guard let selected else {
             // 読みを直してかなのまま確定した語も、使った語に数える
             if readingCaret != nil { return use(kana, as: kana) }
@@ -939,9 +953,13 @@ public final class Composer {
         return id
     }
 
+    private func learnedReading(through last: Int) -> String {
+        (0...last).map { clauses[$0].correctedReading ?? reading(of: $0, in: clauses) }.joined()
+    }
+
     private func learnClauses(through last: Int) {
         for index in 0...last {
-            let kana = reading(of: index, in: clauses), text = clauses[index].text
+            let kana = clauses[index].correctedReading ?? reading(of: index, in: clauses), text = clauses[index].text
             if let plain = clauses[index].plain, plain != text {
                 memory?.learn(kana, as: text, insteadOf: plain, isSentence: false)
             } else {

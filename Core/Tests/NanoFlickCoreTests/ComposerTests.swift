@@ -235,6 +235,22 @@ final class ComposerTests {
         #expect(memory.known("だっこ", "抱っこ").isEmpty)
     }
 
+    @Test func focusedClauseOffersTheCorrectionWithItsParticle() throws {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        type("きようはたつこ", composer, answer: false)
+        composer.receive(["起用は田子"], for: requests.last!.id)
+        composer.moveCursor(by: -1)
+        composer.moveCursor(by: -2)
+        #expect(composer.clauses.first?.length == 4)
+        let correction = try #require(composer.choices.firstIndex(of: "今日は"))
+        composer.choose(correction)
+        composer.commit()
+        #expect(field.text.hasPrefix("今日は"))
+        #expect(memory.known("きょうは", "今日は").count == 1)
+        #expect(memory.known("きようは", "今日は").isEmpty)
+    }
+
     @Test func twoAlignedMarkCorrectionsCanBeCombined() {
         lookup = makeLookup(extraCorrections: ["たつこ\tだっこ\t抱っこ\t"])
         openLexicon()

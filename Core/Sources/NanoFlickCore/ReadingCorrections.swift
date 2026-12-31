@@ -93,17 +93,26 @@ extension LookupDictionary {
 
     /// 読みの全体か、助詞などの後ろを直す。後ろの助詞は残す (「これはがつこうに」→「これは学校に」)。`converted` は今の読みの変換。
     @MainActor
-    func corrections(for reading: String, converted: String) -> ReadingCorrections {
+    func corrections(for reading: String, converted: String, focused: Bool = false) -> ReadingCorrections {
         typealias Entry = ConversionMemory.Entry
         func entry(_ row: (reading: String, text: String, isWord: Bool), _ tail: String = "") -> Entry {
             Entry(reading: row.reading + tail, text: row.text + tail, plain: row.text + tail, isChosen: false, isSentence: false)
         }
         func prediction(_ entry: Entry) -> ConversionMemory.Prediction { .init(text: entry.text, reading: entry.reading, entry: entry) }
 
-        let rows = correctionRows(reading)
-        if !rows.isEmpty {
-            return ReadingCorrections(likely: rows.filter { !$0.isWord }.map { prediction(entry($0)) },
-                                      others: rows.filter(\.isWord).map { prediction(entry($0)) })
+        let exact = correctionRows(reading)
+        if !exact.isEmpty || focused {
+            var rows = exact, particle = ""
+            if rows.isEmpty {
+                for tail in ConversionMemory.particleTails where !tail.isEmpty && reading.hasSuffix(tail) {
+                    let stem = String(reading.dropLast(tail.count))
+                    guard stem.count >= ReadingCorrections.minTail else { continue }
+                    rows = correctionRows(stem)
+                    if !rows.isEmpty { particle = tail; break }
+                }
+            }
+            return ReadingCorrections(likely: rows.filter { !$0.isWord }.map { prediction(entry($0, particle)) },
+                                      others: rows.filter(\.isWord).map { prediction(entry($0, particle)) })
         }
         /// 文の中では、ふつうの語を疑わない。
         func find(_ typed: String) -> [Entry] {
