@@ -286,6 +286,47 @@ final class ComposerTests {
         #expect(!composer.candidates.contains("にようは抱っこ"))
     }
 
+    @Test func correctionInTheMiddleReturnsWithTheWholeReading() throws {
+        lookup = makeLookup(extraCorrections: ["たつこ\tだっこ\t抱っこ\t"])
+        let kana = "きようはたつこ", converted = "器用は達子"
+        editor.split[kana] = [Clause(length: 3, text: "器用"), Clause(length: 1, text: "は"),
+                              Clause(length: 2, text: "達"), Clause(length: 1, text: "子")]
+        let composer = makeComposer()
+        type(kana, composer, answer: false)
+        composer.receive([converted], for: requests.last!.id)
+        #expect(composer.candidates.contains("今日は抱っこ"))
+        composer.moveCursor(by: -1)
+        #expect(composer.clauses.count == 2 && !composer.choices.contains("今日は抱っこ"))
+        composer.moveCursor(by: 1)
+        #expect(composer.clauses.count == 1)
+        composer.choose(try #require(composer.choices.firstIndex(of: "今日は抱っこ")))
+        composer.commit()
+        #expect(field.text == "今日は抱っこ")
+        #expect(memory.known("きょうはだっこ", "今日は抱っこ").count == 1)
+
+        // 覚えたあとは予測として出る。全文に戻しても残す
+        type(kana, composer, answer: false)
+        composer.receive([converted], for: requests.last!.id)
+        #expect(composer.candidates.contains("今日は抱っこ"))
+        composer.moveCursor(by: -1)
+        composer.moveCursor(by: 1)
+        #expect(composer.choices.contains("今日は抱っこ"))
+    }
+
+    @Test func forgottenWordDoesNotReturnWithTheWholeReading() {
+        let kana = "こどもをたつこ"
+        editor.split[kana] = [Clause(length: 4, text: "子供を"), Clause(length: 2, text: "立つ"), Clause(length: 1, text: "子")]
+        memory.use("だっこ", as: "抱っこ", clauses: [])
+        let composer = makeComposer()
+        type(kana, composer, answer: false)
+        composer.receive(["子供を立つ子"], for: requests.last!.id)
+        composer.moveCursor(by: -1)
+        composer.moveCursor(by: 1)
+        #expect(composer.choices.contains("子供を抱っこ"))
+        composer.forget(LearnedCandidate(text: "抱っこ", source: .words(memory.known("だっこ", "抱っこ"))))
+        #expect(!composer.choices.contains("子供を抱っこ"))
+    }
+
     /// 隣のキーのかなを添えて 1 字打つ。
     private func type(_ c: Character, near: Character, _ weight: Double, _ composer: Composer) {
         composer.type(c, near: NearKana(near, weight: weight))

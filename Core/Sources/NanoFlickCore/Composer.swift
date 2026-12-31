@@ -513,6 +513,8 @@ public final class Composer {
             memory?.forget(entries)
             guard isComposing, readingCaret == nil, !isWaiting else { break }
             if let clause {
+                predictions.removeAll { entries.contains($0.entry) }
+                corrections = corrections.filter { !entries.contains($0.value.entry) }
                 focus(clause)
             } else {
                 let hadAll = hasAll
@@ -665,12 +667,14 @@ public final class Composer {
         clauseOptions.removeAll(where: registered.contains)
         clauseOptions.insert(contentsOf: registered, at: clauseOptions.firstIndex(of: clauses[index].text)! + 1)
         clauseCorrections = [:]
-        if let found = lookup?.corrections(for: kana, converted: clauses[index].text, focused: true) {
-            var seen = Set(clauseOptions)
-            let added = (found.likely + found.others).filter { seen.insert($0.text).inserted }
-            clauseOptions.insert(contentsOf: added.map(\.text), at: clauseOptions.firstIndex(of: clauses[index].text)! + 1 + registered.count)
-            for item in added { clauseCorrections[item.text] = item }
-        }
+        let found = lookup?.corrections(for: kana, converted: clauses[index].text, focused: true) ?? ReadingCorrections()
+        // 範囲が読み全体に戻ったら、動かす前に出していた文中の補正も出す。覚えた語での補正は、予測に入っている
+        let whole = clauses.count == 1
+            ? predictions.filter { $0.reading.count == reading.count } + candidates.compactMap { corrections[$0] } : []
+        var seen = Set(clauseOptions)
+        let added = (found.likely + found.others + whole).filter { seen.insert($0.text).inserted }
+        clauseOptions.insert(contentsOf: added.map(\.text), at: clauseOptions.firstIndex(of: clauses[index].text)! + 1 + registered.count)
+        for item in added { clauseCorrections[item.text] = item }
         clauseOptions += extras(kana, clauseOptions).filter { !clauseOptions.contains($0) }
         showClauses()
     }
