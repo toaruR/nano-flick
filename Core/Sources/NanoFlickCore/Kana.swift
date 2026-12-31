@@ -41,6 +41,20 @@ public enum Kana {
         c == "ー" || ("ぁ"..."ゖ").contains(c)
     }
 
+    static func isASCIIAlphanumeric(_ c: Character) -> Bool {
+        c.isASCII && (c.isLetter || c.isNumber)
+    }
+
+    /// 数字配列で打った月は、変換器が使えないときも候補に出す。
+    static func monthOptions(_ reading: String) -> [String] {
+        let suffix = reading.hasSuffix("がつ") ? "がつ" : "月"
+        guard reading.hasSuffix(suffix) else { return [] }
+        let digits = reading.dropLast(suffix.count)
+        guard let month = Int(digits), (1...12).contains(month), String(month) == digits else { return [] }
+        let kanji = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"]
+        return ["\(month)月", kanji[month - 1] + "月"]
+    }
+
     /// 読みに混ぜた英数字などを打ったとおりに残す変換を先に並べる。どれもなければ読みのままを先頭にする。
     static func keepingLiterals(_ reading: String, in results: [String]) -> [String] {
         func isLiteral(_ c: Character) -> Bool { !isKana(c) && !"、。？！…".contains(c) }

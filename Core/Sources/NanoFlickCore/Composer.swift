@@ -239,7 +239,7 @@ public final class Composer {
         }
         if !isComposing {
             // 記号だけを変換しても意味がないので、文の途中でなければそのまま入れる
-            guard Kana.isKana(c) else {
+            guard Kana.isKana(c) || Kana.isASCIIAlphanumeric(c) else {
                 insertDirectly(String(c))
                 return
             }
@@ -253,10 +253,10 @@ public final class Composer {
         requestConversion()
     }
 
-    /// 英数キーの字。文の途中なら未確定に加え、未確定がなければそのまま入れる。
+    /// 英数キーの字。英数字からも未確定を始める。
     public func typeText(_ text: String) {
         dropIfLost()
-        guard isComposing else { return insertDirectly(text) }
+        guard isComposing || text.first.map(Kana.isASCIIAlphanumeric) == true else { return insertDirectly(text) }
         for c in text { type(c) }
     }
 
@@ -1179,7 +1179,9 @@ public final class Composer {
         let kana = String(reading)
         var seen = Set<String>()
         hasAll = false
-        var recalled = recalling(Kana.keepingLiterals(kana, in: results), kana).filter { !$0.isEmpty }
+        let options = Kana.monthOptions(kana) + results
+        let literal = kana.allSatisfy(Kana.isASCIIAlphanumeric) ? [kana] : []
+        var recalled = recalling(Kana.keepingLiterals(kana, in: literal + options), kana).filter { !$0.isEmpty }
         // 短い読みで登録した長い語が勝手に入らないよう、選んで覚えるまでは 2 番目に置く
         let registered = dictionary.texts(for: kana)
         if !registered.isEmpty { recalled = [recalled.first ?? kana] + registered + recalled.dropFirst() }
@@ -1190,7 +1192,8 @@ public final class Composer {
         // 名指しで探している漢字と顔文字は、最初の変換のすぐ後ろに置く
         let asked = (lookup?.kanji(byRadicals: kana) ?? []) + (kana == "かおもじ" ? lookup?.kaomoji(kana) ?? [] : [])
         let found = asked.filter { seen.insert($0).inserted }
-        candidates = first + extras(kana, results).filter { seen.insert($0).inserted }
+        let english = kana.allSatisfy { $0.isASCII && $0.isLetter } ? lookup?.completions(of: kana) ?? [] : []
+        candidates = first + (english + extras(kana, results)).filter { seen.insert($0).inserted }
         candidates.insert(contentsOf: found, at: firstPrediction)
         if !results.isEmpty { converted += found.count }
         predictions = results.isEmpty ? [] : (dictionary.predictions(for: kana, converted: results[0])

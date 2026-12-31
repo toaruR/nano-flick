@@ -135,14 +135,39 @@ final class ComposerTests {
         #expect(Kana.keepingLiterals("きょうは、", in: ["今日は、", "きょうは、"]) == ["今日は、", "きょうは、"])
         #expect(Kana.keepingLiterals("ごご3じ", in: []) == [])
         let composer = makeComposer()
-        composer.typeText("A") // 未確定がなければそのまま入れる
-        #expect(field.text == "A" && field.marked.isEmpty)
+        composer.typeText("!") // 記号だけならそのまま入れる
+        #expect(field.text == "!" && field.marked.isEmpty)
         type("きょうは", composer)
         composer.typeText("ABC")
-        #expect(field.text == "A")
+        #expect(field.text == "!")
         composer.receive(["今日はabc", "今日はABC"], for: requests.last!.id)
         #expect(field.marked == "今日はABC")
         #expect(composer.candidates.prefix(2) == ["今日はABC", "今日はabc"])
+    }
+
+    @Test func aMonthStartingWithDigitsCanBeConvertedWithoutTheModel() throws {
+        let composer = makeComposer()
+        composer.typeText("1")
+        composer.typeText("2")
+        #expect(field.text.isEmpty && field.marked == "12")
+        type("がつ", composer, answer: false)
+        #expect(requests.last?.reading == "12がつ")
+        composer.receive([], for: try #require(requests.last).id)
+        #expect(composer.choices.first == "12月")
+        composer.choose(try #require(composer.choices.firstIndex(of: "十二月")))
+        #expect(field.text == "十二月" && field.marked.isEmpty)
+    }
+
+    @Test func leadingLettersCanBeCompletedOrCombinedWithKana() throws {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        composer.typeText("H")
+        composer.typeText("e")
+        composer.receive([], for: try #require(requests.last).id)
+        #expect(field.marked == "He" && composer.choices.contains("Hello"))
+        composer.type("を")
+        #expect(requests.last?.reading == "Heを")
+        #expect(field.text.isEmpty)
     }
 
     @Test func forgottenMarksAreOfferedAsAnotherCandidate() {
