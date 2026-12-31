@@ -41,6 +41,27 @@ public enum Kana {
         c == "ー" || ("ぁ"..."ゖ").contains(c)
     }
 
+    /// 読みに混ぜた英数字などを打ったとおりに残す変換を先に並べる。どれもなければ読みのままを先頭にする。
+    static func keepingLiterals(_ reading: String, in results: [String]) -> [String] {
+        func isLiteral(_ c: Character) -> Bool { !isKana(c) && !"、。？！…".contains(c) }
+        var runs: [String] = [], run = ""
+        for c in reading + "、" {
+            if isLiteral(c) { run.append(c) } else if !run.isEmpty { runs.append(run); run = "" }
+        }
+        guard !runs.isEmpty, !results.isEmpty else { return results }
+        var kept: [String] = [], changed: [String] = []
+        for text in results {
+            var rest = text[...]
+            let keeps = runs.allSatisfy { run in
+                guard let found = rest.range(of: run, options: .literal) else { return false }
+                rest = rest[found.upperBound...]
+                return true
+            }
+            if keeps { kept.append(text) } else { changed.append(text) }
+        }
+        return (kept.isEmpty ? [reading] : kept) + changed
+    }
+
     /// ひらがなとカタカナだけの語。
     static func isAllKana(_ text: String) -> Bool {
         text.unicodeScalars.allSatisfy { (0x3041...0x3096).contains($0.value) || (0x30A1...0x30FC).contains($0.value) }

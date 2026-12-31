@@ -253,6 +253,13 @@ public final class Composer {
         requestConversion()
     }
 
+    /// 英数キーの字。文の途中なら未確定に加え、未確定がなければそのまま入れる。
+    public func typeText(_ text: String) {
+        dropIfLost()
+        guard isComposing else { return insertDirectly(text) }
+        for c in text { type(c) }
+    }
+
     /// 英字や数字など。未確定があれば確定して、その後ろに入れる。
     public func insertDirectly(_ text: String) {
         dropIfLost()
@@ -1168,7 +1175,7 @@ public final class Composer {
         let kana = String(reading)
         var seen = Set<String>()
         hasAll = false
-        var recalled = recalling(results, kana).filter { !$0.isEmpty }
+        var recalled = recalling(Kana.keepingLiterals(kana, in: results), kana).filter { !$0.isEmpty }
         // 短い読みで登録した長い語が勝手に入らないよう、選んで覚えるまでは 2 番目に置く
         let registered = dictionary.texts(for: kana)
         if !registered.isEmpty { recalled = [recalled.first ?? kana] + registered + recalled.dropFirst() }

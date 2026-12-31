@@ -127,6 +127,24 @@ final class ComposerTests {
         #expect(composer.candidates == ["日本", "二本", "にほん", "ニホン"])
     }
 
+    @Test func lettersInTheReadingStayAsTyped() {
+        #expect(Kana.keepingLiterals("きょうはABCを", in: ["今日はabcを", "今日はABCを", "きょうはABCを"])
+            == ["今日はABCを", "きょうはABCを", "今日はabcを"])
+        #expect(Kana.keepingLiterals("ごご3じ", in: ["午後三時"]) == ["ごご3じ", "午後三時"])
+        #expect(Kana.keepingLiterals("1と2", in: ["2と1", "1と2"]) == ["1と2", "2と1"])
+        #expect(Kana.keepingLiterals("きょうは、", in: ["今日は、", "きょうは、"]) == ["今日は、", "きょうは、"])
+        #expect(Kana.keepingLiterals("ごご3じ", in: []) == [])
+        let composer = makeComposer()
+        composer.typeText("A") // 未確定がなければそのまま入れる
+        #expect(field.text == "A" && field.marked.isEmpty)
+        type("きょうは", composer)
+        composer.typeText("ABC")
+        #expect(field.text == "A")
+        composer.receive(["今日はabc", "今日はABC"], for: requests.last!.id)
+        #expect(field.marked == "今日はABC")
+        #expect(composer.candidates.prefix(2) == ["今日はABC", "今日はabc"])
+    }
+
     @Test func forgottenMarksAreOfferedAsAnotherCandidate() {
         lookup = makeLookup()
         let composer = makeComposer()

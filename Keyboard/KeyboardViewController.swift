@@ -439,7 +439,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         composer.convertsKana = !isReadingField
         switch action {
         case .kana(let c): composer.type(c, near: near)
-        case .text(let text):  composer.insertDirectly(letterCase.apply(to: text))
+        case .text(let text):  composer.typeText(letterCase.apply(to: text))
         case .modifyKana: composer.modifyLast()
         case .markKana(let mark): composer.modifyLast(mark)
         case .editReading: composer.editReading()
