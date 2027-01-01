@@ -33,7 +33,7 @@ struct BoardDemo: View {
                     .foregroundStyle(.white, .black.opacity(0.55))
             }
         }
-        .aspectRatio(480 / 334, contentMode: .fit)
+        .aspectRatio(1080 / 628, contentMode: .fit)
         .contentShape(Rectangle())
         .onTapGesture { choice = !wantsPlay }
         .onAppear { isOnScreen = true }

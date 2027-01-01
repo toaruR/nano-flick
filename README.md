@@ -195,6 +195,9 @@ App Store 用は、[署名とアップロードの手順](docs/guides/app-store-
 ## ライセンス
 
 このリポジトリのコードは [MIT](LICENSE)。**`Dictionaries/` は MIT ではなく**、ファイルごとに CC BY-SA 4.0 などに従う（[一覧](Dictionaries/README.md)）。`Engine/lite.patch` は mitsume-engine を変更したもので、Apache-2.0。
+
+「テナリフリック」の名前とアイコンは MIT の対象に含めない。作り変えた版を配るときは、別の名前とアイコンを使う。
+
 モデル、辞書、使っているライブラリの条件は `App/Licenses/` にあり、アプリの中でも読める。
 
 - 変換エンジン・モデル: mitsume-engine、mitsume-v1-nano（Apache-2.0、`apache-2.0.txt`）
