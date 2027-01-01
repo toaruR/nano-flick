@@ -10,6 +10,8 @@ final class BackgroundView: UIView {
     /// 画像は選ばれているのに、メモリが足りずに出せなかった。
     private(set) var isShort = false
 
+    private static let store = SharedFolder.group?.images ?? .own
+
     private let picture = UIImageView()
     private let veil = UIView()
     private var shown: (style: BoardImageStyle, landscape: Bool)?
@@ -29,7 +31,7 @@ final class BackgroundView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func show(landscape: Bool, availableBytes: Int) {
-        guard let style = BoardImageStore.own.style() else {
+        guard let style = Self.store.style() else {
             clear()
             return
         }
@@ -39,7 +41,7 @@ final class BackgroundView: UIView {
             return
         }
         clear() // 2 枚を同時に持たない
-        guard let loaded = BoardImageStore.own.load(style, landscape: landscape, availableBytes: availableBytes) else {
+        guard let loaded = Self.store.load(style, landscape: landscape, availableBytes: availableBytes) else {
             isShort = true
             return
         }

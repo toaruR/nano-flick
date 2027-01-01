@@ -59,16 +59,18 @@ struct EntitlementTests {
         #expect(item.state(now: after(days: 100)) == .expired)
     }
 
-    @Test("保存して読み直せる。記録がないか壊れていれば開始前")
-    func storage() throws {
-        let name = "entitlement-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        #expect(Entitlement.load(defaults) == Entitlement())
-        let item = Entitlement(trialStart: start, isPurchased: true)
-        item.save(defaults)
-        #expect(Entitlement.load(defaults) == item)
-        defaults.set(Data("x".utf8), forKey: "entitlement")
-        #expect(Entitlement.load(defaults) == Entitlement())
+    @Test("購入の記録を反映する。確かめられなければ前のまま")
+    func records() {
+        var item = Entitlement()
+        item.apply(trial: .unknown, full: .unknown)
+        #expect(item == Entitlement())
+        item.apply(trial: .owned(since: start), full: .unknown)
+        #expect(item == Entitlement(trialStart: start))
+        item.apply(trial: .unknown, full: .owned(since: start))
+        #expect(item == Entitlement(trialStart: start, isPurchased: true))
+        item.apply(trial: .unknown, full: .unknown)
+        #expect(item.isPurchased)
+        item.apply(trial: .revoked, full: .revoked)
+        #expect(item == Entitlement(trialStart: start))
     }
 }

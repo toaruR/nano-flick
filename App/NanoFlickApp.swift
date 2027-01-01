@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+import NanoFlickCore
 import SwiftUI
 
 @main
@@ -18,13 +19,19 @@ struct ContentView: View {
 
     @State private var text = ""
     @StateObject private var image = BoardImageSettings()
+    @StateObject private var store = Store()
+    @Environment(\.scenePhase) private var phase
     @State private var isTyping = false
+    @State private var sharedMigrationFailed = false
 
     var body: some View {
         NavigationStack {
             Form {
+                if !Device.canConvert {
+                    Section { Text("この機種では、かな漢字変換を使えません。かなの入力だけができます。変換には、A13 以降のチップを載せた機種が必要です。") }
+                }
                 Section("使い方") {
-                    Text("設定 → 一般 → キーボード → キーボード → 新しいキーボードを追加 で「テナリフリック」を選びます。フルアクセスは、ユーザー辞書、背景画像、下の「キーボードの設定」を使うときだけ要ります。")
+                    Text("設定 → 一般 → キーボード → キーボード → 新しいキーボードを追加 で「テナリフリック」を選びます。フルアクセスは、\(SharedFolder.group == nil ? "ユーザー辞書、背景画像、下の「キーボードの設定」、キーを押したときの振動" : "キーを押したときの振動")を使うときだけ要ります。")
                     Button("設定を開く") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
@@ -42,15 +49,38 @@ struct ContentView: View {
                 Section {
                     NavigationLink("ユーザー辞書") { UserDictionaryView() }
                 }
-                BoardImageSection(settings: image)
+                if Store.isSelling { StoreSection(store: store) }
+                BoardImageSection(settings: image, isLocked: !store.canAdjust)
                 KeyboardSettingsSection()
                 Section {
                     NavigationLink("ライセンス") { LicensesView() }
                     LabeledContent("バージョン", value: Self.version).textSelection(.enabled)
                 }
+                Section {
+                    Link("プライバシーポリシー", destination: URL(string: "https://denkasi.com/tenari-flick/ios/privacy.html")!)
+                    Link("サポート", destination: URL(string: "https://denkasi.com/tenari-flick/ios/")!)
+                }
             }
             .navigationTitle("テナリフリック")
             .onChange(of: image.reopenRequests) { reopenKeyboard() }
+            .task(id: phase) {
+                guard phase == .active else { return }
+                migrateSharedData()
+                await store.reload()
+            }
+            .alert("設定とユーザー辞書を共有できませんでした", isPresented: $sharedMigrationFailed) {
+                Button("もう一度試す") { migrateSharedData() }
+                Button("閉じる", role: .cancel) {}
+            }
+        }
+    }
+
+    private func migrateSharedData() {
+        guard let group = SharedFolder.group else { return }
+        do {
+            try group.migrate(settings: KeyboardSettings.load(), dictionary: UserDictionary.load())
+        } catch {
+            sharedMigrationFailed = true
         }
     }
 

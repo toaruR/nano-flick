@@ -53,16 +53,23 @@ public struct Entitlement: Codable, Equatable, Sendable {
     /// 次の判定のために覚えておく時刻。
     public static func latest(_ now: Date, _ lastSeen: Date?) -> Date { max(now, lastSeen ?? now) }
 
-    // MARK: - 保存
+    // MARK: - 購入の記録
 
-    private static let key = "entitlement"
-
-    /// 記録がないか、壊れていれば、体験の開始前とみなす。
-    public static func load(_ defaults: UserDefaults) -> Entitlement {
-        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Entitlement()
+    /// App Store に残っている、1 つの商品の記録。
+    public enum Record: Equatable, Sendable {
+        case owned(since: Date)
+        case revoked
+        /// 記録がない、または確かめられない。通信できないときと区別できない。
+        case unknown
     }
 
-    public func save(_ defaults: UserDefaults) {
-        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+    /// 購入の記録を反映する。確かめられなかった分は前のままにして、買った人を止めない。
+    public mutating func apply(trial: Record, full: Record) {
+        if case .owned(let since) = trial { trialStart = since } // 取り消されても、体験をやり直せるようにはしない
+        switch full {
+        case .owned: isPurchased = true
+        case .revoked: isPurchased = false
+        case .unknown: break
+        }
     }
 }

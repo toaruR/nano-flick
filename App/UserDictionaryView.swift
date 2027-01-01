@@ -20,10 +20,15 @@ struct UserDictionaryView: View {
             Section {
                 Button("語を登録") { draft = Draft(old: nil) }
                     .disabled(dictionary.words.count >= UserDictionary.limit)
-                if !dictionary.words.isEmpty { Button("キーボードへ送り直す") { send() } }
+                if !dictionary.words.isEmpty || message != nil {
+                    Button("キーボードへ送り直す") { send() }
+                }
                 if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
             } footer: {
-                Text("読みを打つと、登録した語が 2 番目の候補から並びます。一度選ぶと、次から最初の候補になります。「学習を消す」では消えません。\n\nクリップボードを通して渡すので、「フルアクセスを許可」が要り、変えるたびにクリップボードの中身が置き換わります。")
+                Text("読みを打つと、登録した語が 2 番目の候補から並びます。一度選ぶと、次から最初の候補になります。「学習を消す」では消えません。")
+                if SharedFolder.group == nil {
+                    Text("クリップボードを通して渡すので、「フルアクセスを許可」が要り、変えるたびにクリップボードの中身が置き換わります。")
+                }
             }
             if !dictionary.words.isEmpty {
                 Section("登録した語（\(dictionary.words.count) 件）") {
@@ -55,8 +60,16 @@ struct UserDictionaryView: View {
 
     private func send() {
         dictionary.save()
-        KeyboardMail.send(dictionary.data, as: UserDictionary.packageType)
-        message = "10 分以内にテナリフリックのキーボードを開くと反映されます。"
+        do {
+            if let group = SharedFolder.group {
+                try group.save(dictionary)
+            } else {
+                KeyboardMail.send(dictionary.data, as: UserDictionary.packageType)
+            }
+            message = KeyboardMail.notice("反映されます")
+        } catch {
+            message = "キーボードに伝えられませんでした。もう一度試してください。"
+        }
     }
 }
 

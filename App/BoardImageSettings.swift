@@ -16,7 +16,7 @@ final class BoardImageSettings: ObservableObject {
     /// 増えたら、キーボードを開き直して画像を反映させる。
     @Published private(set) var reopenRequests = 0
 
-    private let store = BoardImageStore.own
+    private let store = SharedFolder.group?.images ?? .own
 
     init() { show(store.style()) }
 
@@ -53,10 +53,10 @@ final class BoardImageSettings: ObservableObject {
         } catch { errorMessage = "キーの濃さを保存できませんでした。" }
     }
 
-    /// クリップボードでキーボードに渡す。10 分で消え、ほかの端末には送られない。
+    /// キーボードに渡す。共有の場所があれば、もう保存してあるので、開き直すだけでよい。
     func send(reopen: Bool = true) {
         do {
-            KeyboardMail.send(try store.package(), as: BoardImageStore.packageType)
+            if SharedFolder.group == nil { KeyboardMail.send(try store.package(), as: BoardImageStore.packageType) }
             sent = true
             errorMessage = nil
             if reopen { reopenRequests += 1 }
@@ -81,6 +81,8 @@ final class BoardImageSettings: ObservableObject {
 
 struct BoardImageSection: View {
     @ObservedObject var settings: BoardImageSettings
+    /// 体験の前か、期限が切れている。画像を外すことだけはできる。
+    var isLocked = false
     @State private var picked: PhotosPickerItem?
     @Environment(\.colorScheme) private var colorScheme
 
@@ -97,20 +99,26 @@ struct BoardImageSection: View {
                         if !editing { settings.saveOpacity() }
                     }
                 }
+                .disabled(isLocked)
             }
             // 中身のクロージャからは settings に触れない (Sendable)
             let title = settings.style == nil ? "画像を選ぶ" : "画像を替える"
             PhotosPicker(selection: $picked, matching: .images) { Text(title) }
-            .disabled(settings.isSaving)
+            .disabled(settings.isSaving || isLocked)
+            if isLocked {
+                Text("画像の追加と変更はロック中です。上の「盤面の調整」で確認できます。").font(.footnote).foregroundStyle(.secondary)
+            }
             if settings.isSaving { ProgressView() }
             if settings.style != nil {
                 Button("画像を外す", role: .destructive) { settings.remove() }
                     .disabled(settings.isSaving)
             }
-            Button("キーボードへ送り直す") { settings.send() }
-                .disabled(settings.isSaving)
+            if SharedFolder.group == nil {
+                Button("キーボードへ送り直す") { settings.send() }
+                    .disabled(settings.isSaving)
+            }
             if settings.sent {
-                Text("送りました。10 分以内にテナリフリックのキーボードを開くと変わります。").font(.footnote).foregroundStyle(.secondary)
+                Text(KeyboardMail.notice("変わります")).font(.footnote).foregroundStyle(.secondary)
             }
             if let error = settings.errorMessage {
                 Text(error).font(.footnote).foregroundStyle(.red)
@@ -118,7 +126,7 @@ struct BoardImageSection: View {
         } header: {
             Text("盤面の背景画像")
         } footer: {
-            Text("背景画像を使うには、設定でテナリフリックの「フルアクセスを許可」をオンにしてください。画像はクリップボードを通してキーボードに渡すので、クリップボードの中身が置き換わります。メモリが足りないときは、粗い画像にするか、画像なしで表示します。")
+            Text((SharedFolder.group == nil ? "背景画像を使うには、設定でテナリフリックの「フルアクセスを許可」をオンにしてください。画像はクリップボードを通してキーボードに渡すので、クリップボードの中身が置き換わります。" : "") + "メモリが足りないときは、粗い画像にするか、画像なしで表示します。")
         }
         .onChange(of: picked) { item in
             guard let item else { return }

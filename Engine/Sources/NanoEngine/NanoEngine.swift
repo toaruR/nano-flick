@@ -26,7 +26,7 @@ public final class NanoEngine: @unchecked Sendable {
     /// モデルと、加える語の辞書 (.mdict のフォルダー) を開く。2 回目からは何もせず、すぐに知らせる。
     public func open(model: String, dictionaries: String? = nil, completion: @escaping @Sendable (Bool) -> Void) {
         queue.async { [self] in
-            if runtime == nil {
+            if runtime == nil, Device.canConvert {
                 // 読むだけの重みを書き出す場所
                 setenv("TMPDIR", NSTemporaryDirectory(), 1)
                 runtime = model.withCString {
