@@ -4,7 +4,7 @@ import NanoFlickCore
 import UIKit
 
 /// ⌫ を滑らせている間、候補の帯の代わりに出す。消える文字に取り消し線を引く。
-/// 入力欄の文字はキーボードから飾れないので、ここで見せる。
+/// 入力欄では、選んだ分がその場で消える。どの文字を消すかは、ここで見せる。
 final class EraseBar: UIView {
     private let kept = UILabel(), struck = UILabel(), cursor = UIView()
     private static let margin: CGFloat = 16

@@ -323,6 +323,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     var onFlickGuide: ((FlickGuideState?) -> Void)?
     /// 「変換」か「読み」を押したまま左右に動かした (右が正)。
     var onSlide: ((KeyAction, Int) -> Void)?
+    /// ⌫ を滑らせ始めた。
+    var onEraseBegan: (() -> Void)?
     /// ⌫ を滑らせて、消す文字数を選んでいる。
     var onErase: ((Int) -> Void)?
     /// ⌫ を滑らせ終えた。選んだ分を消すなら true、取り消しなら false。
@@ -652,9 +654,10 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             press.timer = nil
             addSubview(eraseTrack)
         }
-        let isChanged = press.erase?.count != count
+        let isFirst = press.erase == nil, isChanged = press.erase?.count != count
         press.erase = (slide, count)
         eraseTrack.show(slide, key: cap.frame, x: x)
+        if isFirst { onEraseBegan?() }
         if isChanged { onErase?(count) }
     }
 

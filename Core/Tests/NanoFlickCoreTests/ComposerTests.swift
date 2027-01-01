@@ -9,6 +9,7 @@ import Testing
 final class FakeField: TextTarget {
     var text = "", marked = "", log: [String] = []
     var caret = 0
+    var hasSelection = false
     /// 未確定を文脈に含めない入力欄。
     var hidesMarked = false
     /// 書き込み直後など、プロキシが空の文脈を返す。
@@ -108,6 +109,14 @@ final class ComposerTests {
     /// 少しあとで行うこと。
     private var waiting: [@MainActor () -> Void] = []
     private func runNext() { if !waiting.isEmpty { waiting.removeFirst()() } }
+
+    /// ⌫ を滑らせて、末尾の `text` を消す。
+    private func erase(_ text: String, _ composer: Composer) {
+        #expect(composer.erasable.hasSuffix(text))
+        composer.beginErase()
+        for count in 0...text.count { composer.slideErase(to: count) }
+        composer.endErase(commits: true)
+    }
 
     private func type(_ text: String, _ composer: Composer, answer: Bool = true) {
         for c in text {
@@ -738,23 +747,114 @@ final class ComposerTests {
         let composer = makeComposer()
         field.text = "金曜に会う👨‍👩‍👧"
         #expect(composer.erasable == field.text)
-        composer.erase("会う👨‍👩‍👧")
+        erase("会う👨‍👩‍👧", composer)
         #expect(field.text == "金曜に")
         #expect(composer.erasable == "金曜に")
-        composer.erase("")
+        erase("", composer)
         #expect(field.text == "金曜に")
     }
 
-    @Test func eraseDoesNothingWhenTheFieldHasChanged() {
+    @Test func erasedTextFollowsTheFingerAndComesBack() {
+        let composer = makeComposer()
+        field.text = "金曜に会う👨‍👩‍👧"
+        composer.beginErase()
+        for (count, left) in [(1, "金曜に会う"), (3, "金曜に"), (2, "金曜に会"), (99, ""), (4, "金曜"), (0, "金曜に会う👨‍👩‍👧")] {
+            composer.slideErase(to: count)
+            #expect(field.text == left)
+            clock += 1
+            #expect(!composer.dropIfLost())
+        }
+        composer.slideErase(to: 2)
+        composer.endErase(commits: false)
+        #expect(field.text == "金曜に会う👨‍👩‍👧" && composer.erasure == nil)
+    }
+
+    @Test func eraseStopsWhenTheFieldHasChanged() {
         let composer = makeComposer()
         field.text = "送った文"
-        field.tap(2) // 選んでいる間にカーソルが動いた
-        composer.erase("文")
-        #expect(field.text == "送っ" && field.after == "た文")
-        field = FakeField()
-        let other = makeComposer()
-        other.erase("文") // 送信で空になった
-        #expect(field.log.isEmpty)
+        composer.beginErase()
+        composer.slideErase(to: 1)
+        clock += 1
+        field.tap(1) // 選んでいる間にカーソルが動いた
+        composer.slideErase(to: 0)
+        composer.endErase(commits: true)
+        #expect(field.text == "送" && field.after == "った" && composer.erasure == nil)
+        for reading in ["", "にほん"] {
+            field = FakeField()
+            field.text = "前の文"
+            let other = makeComposer()
+            type(reading, other)
+            other.beginErase()
+            other.slideErase(to: 1)
+            other.dropIfLost()
+            (field.text, field.marked) = ("", "") // 送信で空になった
+            other.slideErase(to: 0)
+            other.endErase(commits: true)
+            #expect(field.text + field.marked == "" && !other.isComposing)
+        }
+    }
+
+    @Test func eraseWaitsForTheReleaseWhenTextIsSelected() {
+        let composer = makeComposer()
+        field.text = "金曜に"
+        field.hasSelection = true
+        composer.beginErase()
+        composer.slideErase(to: 2)
+        #expect(field.text == "金曜に" && composer.erasure?.count == 2)
+        composer.endErase(commits: true)
+        #expect(field.text == "金")
+    }
+
+    @Test func erasingTheReadingFollowsTheFinger() {
+        for reports in [false, true] {
+            field = FakeField()
+            field.hidesMarked = reports
+            let composer = makeComposer()
+            type("わたしは", composer)
+            composer.beginErase()
+            for (count, left) in [(1, "わたし"), (3, "わ"), (4, ""), (2, "わた"), (0, "私は")] {
+                composer.slideErase(to: count)
+                #expect(field.marked == left)
+                field.reportsEmpty = true // 書き込んだ直後は、まだ空に見える
+                if count == 2 || left.isEmpty { #expect(!composer.dropIfLost()) }
+                field.reportsEmpty = false
+                clock += 1
+                #expect(!composer.dropIfLost())
+                composer.releaseMark()
+                #expect(field.text == "" && field.marked == left)
+            }
+            composer.slideErase(to: 1)
+            composer.endErase(commits: true)
+            #expect(field.marked == "私" && String(composer.reading) == "わたし")
+        }
+    }
+
+    @Test func aResultArrivingWhileErasingWaits() {
+        let composer = makeComposer()
+        type("にほん", composer, answer: false)
+        composer.beginErase()
+        composer.slideErase(to: 1)
+        let late = requests.last!
+        composer.receive(convert("にほん"), for: late.id)
+        #expect(field.marked == "にほ")
+        composer.slideErase(to: 0)
+        composer.endErase(commits: true)
+        composer.receive(convert("にほん"), for: requests.last!.id)
+        #expect(requests.last!.id != late.id && field.marked == "日本")
+    }
+
+    @Test func leavingTheFieldWhileErasingPutsTheTextBack() {
+        let composer = makeComposer()
+        field.text = "前"
+        type("にほん", composer)
+        composer.beginErase()
+        composer.slideErase(to: 2)
+        composer.abandon()
+        #expect(field.text == "前日本" && field.marked == "" && composer.erasure == nil)
+        composer.beginErase()
+        composer.slideErase(to: 2)
+        composer.abandon()
+        #expect(field.text == "前日本")
     }
 
     @Test func eraseShortensTheReadingWhileComposing() {
@@ -762,13 +862,13 @@ final class ComposerTests {
         field.text = "前"
         type("わたしは", composer)
         #expect(composer.erasable == "わたしは")
-        composer.erase("は")
+        erase("は", composer)
         #expect(field.text == "前" && field.marked == "私")
         type("は", composer)
         composer.space() // 候補を選んでいても、読みから消す
-        composer.erase("しは")
+        erase("しは", composer)
         #expect(composer.selected == nil && String(composer.reading) == "わた")
-        composer.erase("わた")
+        erase("わた", composer)
         #expect(field.text == "前" && field.marked == "" && !composer.isComposing)
         #expect(composer.erasable == "前")
     }
@@ -777,7 +877,7 @@ final class ComposerTests {
         let composer = makeComposer()
         type("にほん", composer)
         composer.moveClause(by: -1)
-        composer.erase("ん")
+        erase("ん", composer)
         #expect(field.marked == "二歩" && composer.clause == nil && !editor.isOpen)
     }
 
@@ -787,10 +887,10 @@ final class ComposerTests {
         composer.editReading()
         composer.placeReadingCaret(2)
         #expect(composer.erasable == "にほ")
-        composer.erase("ほ")
+        erase("ほ", composer)
         #expect(field.marked == "にん" && composer.readingCaret == 1)
         composer.placeReadingCaret(2)
-        composer.erase("にん")
+        erase("にん", composer)
         #expect(field.marked == "" && !composer.isComposing)
     }
 
@@ -804,7 +904,7 @@ final class ComposerTests {
             clock += 1
             composer.releaseMark()
             for _ in 0..<steps { runNext() }
-            composer.erase("ほん")
+            erase("ほん", composer)
             #expect(field.text == "前" && field.marked == "<に>")
         }
     }

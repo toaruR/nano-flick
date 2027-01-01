@@ -14,9 +14,15 @@ public protocol TextTarget: AnyObject {
     /// 未確定があれば置き換えて確定し、なければそのまま入れる。
     func insert(_ text: String)
     func deleteBackward()
+    /// 範囲を選択している。
+    var hasSelection: Bool { get }
     func moveCaret(by offset: Int)
     /// 未確定の文字を、今のまま入力欄に残して終わらせる。
     func unmark()
+}
+
+public extension TextTarget {
+    var hasSelection: Bool { false }
 }
 
 public struct ConversionRequest: Sendable, Equatable {
@@ -197,6 +203,18 @@ public final class Composer {
     private var looseEdit = -Double.infinity
     /// 書き込みの間を空けるために待たせている操作。
     private var held: [@MainActor () -> Void] = []
+    /// ⌫ を滑らせて選んでいる、消す範囲。
+    private struct Erasing {
+        /// 始めたときの `erasable`。
+        let text: String
+        /// 選んだ範囲を、離す前から入力欄に映す。
+        let isLive: Bool
+        /// 末尾から選んでいる文字数と、そのうち入力欄から消してある数。
+        var count = 0, removed = 0
+        /// 欄に文字があるのを確かめた。空になったら、送信されたとみなす。
+        var sawText = false
+    }
+    private var erasing: Erasing?
     private let after: (Double, @escaping @MainActor () -> Void) -> Void
     /// この欄からは、置いた文字を読み取れない。
     private var cannotRelease = false
@@ -356,20 +374,49 @@ public final class Composer {
         isComposing ? String(reading.prefix(readingCaret ?? reading.count)) : currentText()
     }
 
-    /// `erasable` の末尾にある `text` をまとめて消す。選んでいる間に欄が変わり、末尾が違っていたら何もしない。
-    public func erase(_ text: String) {
+    /// 消す範囲を選んでいる間の、選べる文と、末尾から選んでいる文字数。
+    public var erasure: (text: String, count: Int)? { erasing.map { ($0.text, $0.count) } }
+
+    /// ⌫ を滑らせ始めた。終えるまで、`slideErase` で選んだ分だけ入力欄の文を短く見せる。
+    public func beginErase() {
         dropIfLost()
-        let before = erasable, count = text.count
-        guard count > 0, before.hasSuffix(text) else { return }
-        guard isComposing else {
-            setWord(String(word.dropLast(count)))
-            for _ in 0..<count {
-                target.deleteBackward()
-                shrinkTrail()
-            }
-            edited(context: String(before.dropLast(count)))
+        guard erasing == nil else { return }
+        // 範囲を選択していると、最初の 1 回の削除は選択した分を消す。戻せなくなるので、離すまで欄に触らない
+        erasing = Erasing(text: erasable, isLive: isComposing || !target.hasSelection)
+    }
+
+    /// 消す文字数を選び直した。減らしたら、消した分を入れ直す。欄が変わって取り消したあとは何もしない。
+    public func slideErase(to count: Int) {
+        dropIfLost()
+        guard let old = erasing else { return }
+        erasing!.count = min(old.text.count, max(0, count))
+        if old.isLive { showErasure(erasing!.count) }
+    }
+
+    /// ⌫ を離した。`commits` が false なら、元の文に戻す。
+    public func endErase(commits: Bool) {
+        dropIfLost()
+        guard let last = erasing else { return }
+        let count = last.count
+        guard commits, count > 0 else {
+            stopErasing()
+            // 選んでいる間に届いた結果は捨てている
+            if isComposing, isWaiting { requestConversion() }
             return
         }
+        erasing = nil
+        guard isComposing else {
+            if !last.isLive {
+                guard currentText().hasSuffix(last.text.suffix(count)) else { return }
+                for _ in 0..<count { target.deleteBackward() }
+                edited(context: String(last.text.dropLast(count)))
+            }
+            setWord(String(word.dropLast(count)))
+            for _ in 0..<count { shrinkTrail() }
+            return
+        }
+        hadText = hadText && last.sawText
+        shown = remaining(after: count).text
         if let caret = readingCaret, count < reading.count {
             reading.removeSubrange(caret - count..<caret)
             nearby.removeSubrange(caret - count..<caret)
@@ -380,6 +427,77 @@ public final class Composer {
         selected = nil
         leaveClauses()
         shortenReading(by: count)
+    }
+
+    /// 元の文に戻して、選ぶのをやめる。
+    private func stopErasing() {
+        guard erasing != nil else { return }
+        showErasure(0)
+        hadText = hadText && erasing!.sawText
+        erasing = nil
+    }
+
+    /// 読みから `count` 文字を消した残りと、カーソルより前の分。
+    private func remaining(after count: Int) -> (text: String, head: String) {
+        let caret = readingCaret ?? reading.count, head = String(reading[..<(caret - count)])
+        return (head + String(reading[caret...]), head)
+    }
+
+    /// 末尾の `count` 文字を消したように見せる。未確定の間は、変換する前のかなで見せる。
+    private func showErasure(_ count: Int) {
+        guard let old = erasing, old.removed != count else { return }
+        // 空の欄に入れ直した直後は、まだ空だと返ってくることがある
+        if expectedText(old).isEmpty { erasing!.sawText = false }
+        erasing!.removed = count
+        if isComposing {
+            takeBack()
+            let (text, head) = count == 0 ? (shown, shownToCaret) : remaining(after: count)
+            target.setMarked(text, caret: head.utf16.count)
+            lastEdit = now()
+            return
+        }
+        if count > old.removed {
+            for _ in old.removed..<count { target.deleteBackward() }
+        } else {
+            target.insert(String(old.text.dropLast(count).suffix(old.removed - count)))
+        }
+        edited(context: String(old.text.dropLast(count)))
+    }
+
+    /// 選んでいる間の、カーソルより前にあるはずの文。
+    private func expectedText(_ erasing: Erasing) -> String {
+        guard isComposing else { return String(erasing.text.dropLast(erasing.removed)) }
+        return base + (erasing.removed == 0 ? shownToCaret : remaining(after: erasing.removed).head)
+    }
+
+    /// 選んでいる間に送信されたか、カーソルが動いていたら、取り消す。続けて入れ直すと、送った文が戻ってしまう。
+    private func dropErasureIfLost(isNotified: Bool) -> Bool {
+        guard let now = erasing else { return false }
+        let expected = expectedText(now)
+        guard !expected.isEmpty else { return false }
+        let before = target.textBefore, hasText = target.hasText
+        if hasText { erasing!.sawText = true }
+        var isLost = now.sawText && !hasText && (before.isEmpty || isNotified)
+        if !isLost, self.now() - lastEdit > Self.settleTime {
+            if isComposing {
+                let head = now.removed == 0 ? shownToCaret : remaining(after: now.removed).head
+                isLost = switch place(of: before, head: head) {
+                case .withMarked: false
+                case .withoutMarked: includesMarked && readingCaret == nil && !head.isEmpty
+                case .elsewhere: wasPresent
+                }
+            } else {
+                // 改行の後ろでは、前の行を返さない欄や、何も返さない欄がある
+                func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                let seen = trim(before), wanted = trim(expected)
+                isLost = !seen.isEmpty && !seen.hasSuffix(wanted) && !wanted.hasSuffix(seen)
+            }
+        }
+        guard isLost else { return false }
+        erasing = nil
+        abandon()
+        onUpdate?()
+        return true
     }
 
     public func space() {
@@ -545,6 +663,7 @@ public final class Composer {
     }
 
     public func commit() {
+        stopErasing()
         if loose != nil { dropIfLost() }
         guard isComposing else { return }
         finish(with: "")
@@ -618,7 +737,7 @@ public final class Composer {
     /// 読みを直している間に入力欄の未確定をたたくと、iOS は知らせずに表示だけを消す。定期的に入れ直して戻す。
     /// ふだんの変換中は、送信で空になった直後に入れ直すと文字が残るので、行わない。
     public func restoreReading() {
-        guard readingCaret != nil, now() - lastEdit > Self.settleTime else { return }
+        guard readingCaret != nil, erasing == nil, now() - lastEdit > Self.settleTime else { return }
         target.setMarked(shown, caret: shownToCaret.utf16.count)
     }
 
@@ -722,13 +841,14 @@ public final class Composer {
 
     /// 古い読みの結果は捨てる。
     public func receive(_ results: [String], for id: Int) {
-        guard id == requestId, isWaiting, isComposing, !dropIfLost() else { return }
+        guard id == requestId, isWaiting, isComposing, !dropIfLost(), erasing == nil else { return }
         accept(results)
     }
 
     /// 変換の準備ができた。それまでに打った分を変換し直す。
     public func converterReady() {
-        if isComposing, selected == nil, clause == nil, readingCaret == nil { requestConversion() }
+        guard isComposing, selected == nil, clause == nil, readingCaret == nil else { return }
+        if erasing == nil { requestConversion() } else { isWaiting = true }
     }
 
     // MARK: - 入力欄の変化
@@ -738,6 +858,7 @@ public final class Composer {
     /// 文脈が古くても、欄が変わったという通知と文字の消失がそろえば待たない。
     @discardableResult
     public func dropIfLost(isNotified: Bool = false) -> Bool {
+        if erasing != nil { return dropErasureIfLost(isNotified: isNotified) }
         guard isComposing else {
             checkTrail(isNotified: isNotified)
             return false
@@ -777,7 +898,7 @@ public final class Composer {
     /// iOS 27 は、未確定をたたくと知らせずに表示だけを消す。普通の文字なら消えず、カーソルの動きも知らせてくる。
     /// iOS が下線を付けるのは印のある文字だけなので、下線も消える。続きを打つと、消して未確定に戻す。読みや文節を直している間は、カーソルを途中に置くので外さない。
     public func releaseMark() {
-        guard isComposing, loose == nil, !cannotRelease, readingCaret == nil, clause == nil,
+        guard isComposing, erasing == nil, loose == nil, !cannotRelease, readingCaret == nil, clause == nil,
               now() - lastEdit > Self.releaseTime,
               // 1 回の削除で 1 文字ずつ確実に消せるものだけ
               shown.allSatisfy({ $0.unicodeScalars.count == 1 }) else { return }
@@ -870,10 +991,10 @@ public final class Composer {
     private enum Place { case withMarked, withoutMarked, elsewhere }
 
     /// 文脈は文の途中で切れることがあるので、短いほうが長いほうの末尾にあれば同じ場所とみなす。
-    private func place(of before: String) -> Place {
+    private func place(of before: String, head: String? = nil) -> Place {
         func isSame(_ a: String, _ b: String) -> Bool { !a.isEmpty && !b.isEmpty && (a.hasSuffix(b) || b.hasSuffix(a)) }
         if before == base { return .withoutMarked }
-        if isSame(before, base + shownToCaret) { return .withMarked }
+        if isSame(before, base + (head ?? shownToCaret)) { return .withMarked }
         // カーソルを動かしても、前の位置までの文脈を返し続ける欄がある
         if readingCaret != nil, (1...reading.count).contains(where: { before == base + String(reading.prefix($0)) }) { return .withMarked }
         return isSame(before, base) ? .withoutMarked : .elsewhere
@@ -882,6 +1003,7 @@ public final class Composer {
     /// 未確定を、今のまま入力欄に残して終わらせる。欄を離れるときに使う。
     /// WebKit は消えた未確定を覚え続け、以後の入力を無視するので、必ず unmark する。
     public func abandon() {
+        stopErasing()
         committedContext = nil
         setWord("")
         guard isComposing else {
@@ -901,6 +1023,7 @@ public final class Composer {
 
     /// 入力欄に入った。前の欄の未確定も、欄に残っているかもしれない未確定も持ち込まない。
     public func enterField() {
+        erasing = nil
         if isComposing { abandon() } else { target.unmark() }
         breakChain()
         setWord("")

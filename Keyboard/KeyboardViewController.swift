@@ -33,8 +33,6 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private let bar = CandidateBar()
     private let adjustBar = AdjustBar()
     private let eraseBar = EraseBar()
-    /// ⌫ を滑らせて選んでいる、消す範囲。`text` の末尾の `count` 文字。
-    private var erasing: (text: String, count: Int)?
     private let forgetBar = ForgetBar()
     /// 長押しして、学習から消すか尋ねている候補。
     private var forgetting: LearnedCandidate?
@@ -113,19 +111,18 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
                 self?.refresh()
             }
         }
+        board.onEraseBegan = { [weak self] in
+            self?.composer.whenQuiet { self?.composer.beginErase() }
+        }
         board.onErase = { [weak self] count in
-            guard let self else { return }
-            let text = self.composer.erasable
-            self.erasing = (text, min(count, text.count))
-            self.refresh()
+            self?.composer.whenQuiet {
+                self?.composer.slideErase(to: count)
+                self?.refresh()
+            }
         }
         board.onEraseEnded = { [weak self] erases in
-            guard let self, let erasing = self.erasing else { return }
-            self.erasing = nil
-            self.refresh()
-            guard erases, erasing.count > 0 else { return }
-            self.composer.whenQuiet { [weak self] in
-                self?.composer.erase(String(erasing.text.suffix(erasing.count)))
+            self?.composer.whenQuiet {
+                self?.composer.endErase(commits: erases)
                 self?.refresh()
             }
         }
@@ -397,6 +394,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     private func refresh() {
+        let erasing = composer.erasure
         composer.convertsKana = !isReadingField
         if layout.isQwerty, adjusting != nil { stopAdjusting() }
         let enter = switch textDocumentProxy.returnKeyType {
@@ -690,6 +688,8 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     func insert(_ text: String) { textDocumentProxy.insertText(text) }
+
+    var hasSelection: Bool { textDocumentProxy.selectedText?.isEmpty == false }
 
     func deleteBackward() { textDocumentProxy.deleteBackward() }
 
