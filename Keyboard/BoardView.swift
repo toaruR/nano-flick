@@ -28,6 +28,14 @@ enum BoardEditTarget {
     case board, keys
 }
 
+/// フリックガイドの表示状態。
+struct FlickGuideState {
+    let key: FlickKey
+    let letterCase: LetterCase
+    let direction: FlickDirection
+    let keyRect: CGRect
+}
+
 private extension FlickKey {
     /// 触れた瞬間に働き、押し続けると繰り返すキー。
     var actsOnTouch: Bool {
@@ -311,6 +319,8 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     var onAction: ((KeyAction, NearKana?) -> Void)?
     /// キーを押した瞬間。音や振動を出す。
     var onPress: (() -> Void)?
+    /// フリックガイドの表示内容が変わった。nil なら隠す。
+    var onFlickGuide: ((FlickGuideState?) -> Void)?
     /// 「変換」か「読み」を押したまま左右に動かした (右が正)。
     var onSlide: ((KeyAction, Int) -> Void)?
     /// ⌫ を滑らせて、消す文字数を選んでいる。
@@ -364,12 +374,14 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
 
     private var keys: [FlickKey] = []
     private var shape = BoardShape()
+    private var letterCase = LetterCase()
     private var isCompact = false
     private var editTarget: BoardEditTarget?
     private var geometry: BoardGeometry?
     private var geometrySize = CGSize.zero
     private var caps: [String: KeyCapView] = [:]
     private var presses: [UITouch: Press] = [:]
+    private weak var guidePress: Press?
     private var drag: Drag?
     private let handles = BoardHandlesView()
     private let eraseTrack = EraseTrack()
@@ -398,7 +410,9 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             || self.keys.map(\.rect) != keys.map(\.rect) { geometry = nil }
         self.keys = keys
         self.shape = shape
+        self.letterCase = letterCase
         self.isCompact = isCompact
+        if editTarget != nil || isCompact { hideGuide() }
         handles.shape = shape
         for key in keys {
             let cap = caps[key.slot] ?? {
@@ -480,8 +494,12 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
                 } else if press.key.action == .delete {
                     slideErase(press, to: point.x)
                 } else if !press.key.flicks.isEmpty {
-                    press.direction = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
-                    caps[press.key.slot]?.setPressed(press.direction)
+                    let next = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
+                    if press.direction != next {
+                        press.direction = next
+                        caps[press.key.slot]?.setPressed(next)
+                        if press === guidePress { notifyGuide(for: press) }
+                    }
                 }
             }
         }
@@ -517,6 +535,12 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         let press = Press(key: key, start: point, neighbor: neighbor(of: key, at: point))
         presses[touch] = press
         caps[key.slot]?.setPressed(.center)
+        if !key.flicks.isEmpty {
+            guidePress = press
+            notifyGuide(for: press)
+        } else {
+            hideGuide()
+        }
         onPress?()
         switch key.action {
         case .delete, .moveCursor:
@@ -565,7 +589,21 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         press.timer?.invalidate()
         press.timer = nil
         caps[press.key.slot]?.setPressed(nil)
+        if press === guidePress { hideGuide() }
         if press.erase != nil { eraseTrack.removeFromSuperview() }
+    }
+
+    private func notifyGuide(for press: Press) {
+        guard let cap = caps[press.key.slot] else {
+            hideGuide()
+            return
+        }
+        onFlickGuide?(FlickGuideState(key: press.key, letterCase: letterCase, direction: press.direction, keyRect: cap.frame))
+    }
+
+    private func hideGuide() {
+        guidePress = nil
+        onFlickGuide?(nil)
     }
 
     /// 働かせずに終える。

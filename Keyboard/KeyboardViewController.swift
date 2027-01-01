@@ -29,6 +29,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private static let barHeight = CGFloat(KeyboardSize.bar)
 
     private let board = BoardView()
+    private let flickGuide = FlickGuideView()
     private let bar = CandidateBar()
     private let adjustBar = AdjustBar()
     private let eraseBar = EraseBar()
@@ -94,12 +95,13 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             anchor.topAnchor.constraint(equalTo: view.topAnchor), anchor.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             anchor.leadingAnchor.constraint(equalTo: view.leadingAnchor), anchor.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        for part in [background, bar, adjustBar, eraseBar, forgetBar, board, panel, symbols] { view.addSubview(part) }
+        for part in [background, bar, adjustBar, eraseBar, forgetBar, board, panel, symbols, flickGuide] { view.addSubview(part) }
         board.onAction = { [weak self] in self?.perform($0, near: $1) }
         board.onPress = { [weak self] in
             self?.giveFeedback()
             self?.stopForgetting()
         }
+        board.onFlickGuide = { [weak self] in self?.updateFlickGuide($0) }
         board.onSlide = { [weak self] action, steps in
             self?.composer.whenQuiet {
                 if action == .editReading {
@@ -231,6 +233,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         composer.abandon()
         isExpanded = false
         forgetting = nil
+        flickGuide.hide()
         closeSymbols()
         stopAdjusting()
         backgroundRetry?.invalidate()
@@ -253,6 +256,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         panel.frame = CGRect(x: area.minX, y: area.minY + Self.barHeight, width: area.width, height: max(0, area.height - Self.barHeight - 3))
         symbols.frame = panel.frame
         board.frame = CGRect(x: area.minX + 3, y: area.minY + Self.barHeight, width: area.width - 6, height: max(0, area.height - Self.barHeight - 3))
+        flickGuide.frame = CGRect(x: area.minX, y: area.minY, width: area.width, height: max(0, area.height - 3))
     }
 
     override func didReceiveMemoryWarning() {
@@ -445,6 +449,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         panel.isHidden = !isExpanded
         let isCovered = isExpanded || symbolKind != nil
         board.isHidden = isCovered
+        if isCovered { flickGuide.hide() }
         // 一覧の文字が画像に埋もれないようにする
         background.isHidden = isCovered || background.keyOpacity == nil
         if isExpanded { panel.show(candidates, meaning: composer.meaning) }
@@ -490,6 +495,21 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             dismissKeyboard()
         }
         refresh()
+    }
+
+    private func updateFlickGuide(_ state: FlickGuideState?) {
+        guard let state, adjusting == nil, !isExpanded, symbolKind == nil else {
+            flickGuide.hide()
+            return
+        }
+        let labels = FlickGuide.labels(for: state.key, letterCase: state.letterCase)
+        guard !labels.isEmpty else {
+            flickGuide.hide()
+            return
+        }
+        let rect = board.convert(state.keyRect, to: flickGuide)
+        flickGuide.show(labels: labels, direction: state.direction,
+                        anchor: CGPoint(x: rect.midX, y: rect.midY), keySize: rect.size)
     }
 
     // MARK: - 絵文字と顔文字
