@@ -1497,6 +1497,32 @@ final class ComposerTests {
         #expect(field.text == "ニホン")
     }
 
+    @Test func typedEnglishWordIsLearnedAndPredictedNextTime() throws {
+        lookup = makeLookup()
+        let composer = makeComposer()
+        for c in "nanoflick" { composer.typeText(String(c)) }
+        composer.receive([], for: try #require(requests.last).id)
+        composer.enter()
+        #expect(field.text == "nanoflick")
+
+        composer.typeText("n")
+        composer.typeText("a")
+        composer.receive([], for: try #require(requests.last).id)
+        #expect(composer.choices.contains("nanoflick"))
+        composer.enter()
+
+        // 英単語補完から選んだ語も学習して次回予測に出る
+        composer.typeText("h")
+        composer.typeText("e")
+        composer.receive([], for: try #require(requests.last).id)
+        let helloIndex = try #require(composer.choices.firstIndex(of: "hello"))
+        composer.choose(helloIndex)
+
+        composer.typeText("h")
+        composer.receive([], for: try #require(requests.last).id)
+        #expect(composer.choices.contains("hello"))
+    }
+
     @Test func englishWordsAreCompletedInPlace() {
         lookup = makeLookup()
         let composer = makeComposer()

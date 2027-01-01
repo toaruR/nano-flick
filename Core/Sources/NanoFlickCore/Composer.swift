@@ -943,6 +943,13 @@ public final class Composer {
             memory.use(correction.entry)
             return use(correction.reading, as: text, isRemembered: false)
         }
+        // 英単語補完から選んだ語は、その英単語自体を予測のために覚える (途中読みの先頭候補は変えない)
+        if selected >= converted,
+           kana.allSatisfy({ $0.isASCII && $0.isLetter }),
+           text.allSatisfy({ $0.isASCII && $0.isLetter }),
+           text.lowercased().hasPrefix(kana.lowercased()) {
+            return use(text, as: text)
+        }
         // 英訳や絵文字などの添えものは、次も先頭に出ると邪魔になる
         guard selected < converted || text == kana || text == Kana.katakana(kana) else { return use(kana, as: text, isRemembered: false) }
         if selected > 0 || memory.text(for: kana) == text { memory.learn(kana, as: text, insteadOf: plain) }

@@ -75,7 +75,8 @@ public final class ConversionMemory {
             for part in parts where !Self.isHiragana(part.text) || part.text.count >= Self.minKana { add(part.reading, part.text, isSentence: false) }
             for phrase in phrases { add(phrase.reading, phrase.text, isSentence: false) }
         }
-        add(reading, text, isSentence: parts.isEmpty ? nil : phrases.count > 1)
+        let isAsciiWord = !reading.isEmpty && reading.allSatisfy { Kana.isASCIIAlphanumeric($0) || $0 == "'" || $0 == "-" || $0 == "_" }
+        add(reading, text, isSentence: isAsciiWord ? false : (parts.isEmpty ? nil : phrases.count > 1))
         trim()
         save()
     }
@@ -174,9 +175,13 @@ public final class ConversionMemory {
             return
         }
         let entry = Entry(reading: reading, text: text, plain: text, isChosen: false, isSentence: isSentence)
-        guard Kana.isAllKana(reading.filter { !Self.marks.contains($0) }), reading.count <= Self.maxReading,
+        let body = reading.filter { !Self.marks.contains($0) }
+        let textBody = text.filter { !Self.marks.contains($0) }
+        guard !body.isEmpty, body.contains(where: { Kana.isKana($0) || Kana.isASCIIAlphanumeric($0) }),
+              reading.count <= Self.maxReading,
               // 予測しても打つ手間が減らないもの
-              reading.count > (entry.countsAsSentence ? Self.sentenceTyped : 1), text != reading || reading.count >= Self.minKana else { return }
+              reading.count > (entry.countsAsSentence ? Self.sentenceTyped : 1),
+              !Kana.isAllKana(textBody) || text != reading || reading.count >= Self.minKana else { return }
         entries.append(entry)
     }
 
@@ -267,8 +272,14 @@ public final class ConversionMemory {
         guard typed.count == reading.count else { return nil }
         var omitted = 0
         for (key, wanted) in zip(typed, reading) where key != wanted {
-            guard Kana.base(of: wanted)?.0 == key else { return nil }
-            omitted += 1
+            if Kana.base(of: wanted)?.0 == key {
+                omitted += 1
+            } else if key.isASCII, wanted.isASCII, key.isLowercase, wanted.isUppercase,
+                      key.uppercased() == String(wanted) {
+                omitted += 1
+            } else {
+                return nil
+            }
         }
         return omitted
     }

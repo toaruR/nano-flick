@@ -136,6 +136,23 @@ struct ConversionMemoryTests {
         #expect(ConversionMemory(old).text(for: "けんじ") == "賢治")
     }
 
+    @Test func englishWordsAreLearnedAndPredicted() {
+        let memory = ConversionMemory()
+        func predict(_ reading: String) -> [String] { memory.predictions(for: reading, converted: reading).map(\.text) }
+        memory.use("nanoflick", as: "nanoflick", clauses: [])
+        #expect(predict("n") == ["nanoflick"])
+        #expect(predict("na") == ["nanoflick"])
+        #expect(predict("nanoflick").isEmpty)
+
+        memory.use("iPhone", as: "iPhone", clauses: [])
+        #expect(predict("ip") == ["iPhone"])
+        #expect(memory.wholeCorrections(for: "iphone").map(\.text) == ["iPhone"])
+        #expect(predict("IP").isEmpty)
+
+        memory.use("a", as: "a", clauses: [])
+        #expect(memory.entries.allSatisfy { $0.text != "a" })
+    }
+
     @Test func partsOfOtherWordsAreLeftAlone() {
         let memory = ConversionMemory()
         memory.learn("とき", as: "とき", insteadOf: "時")
