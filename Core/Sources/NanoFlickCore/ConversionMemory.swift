@@ -68,7 +68,8 @@ public final class ConversionMemory {
     /// `clauses` は同じ読みをエンジンが分けたもの。分けられなければ空。
     func use(_ reading: String, as text: String, clauses: [Clause]) {
         guard !text.isEmpty else { return }
-        let parts = parts(of: reading, clauses)
+        // アドレスの途中で切ったものは、覚えても使えない
+        let parts = MailDomain.isPlainAddress(reading) ? [] : parts(of: reading, clauses)
         let phrases = Self.phrases(parts)
         // 別の候補を選んだときは、分けた表記が確定したものと違う。文節の数だけを使う
         if parts.count > 1, parts.map(\.text).joined() == text {
@@ -163,6 +164,8 @@ public final class ConversionMemory {
     static let sentenceEnds = Set("。！？")
 
     private func add(_ reading: String, _ text: String, isSentence: Bool?) {
+        // 「@」で始まるものはドメインだけで、useDomains で覚える
+        guard reading.first != "@" else { return }
         if let i = entries.lastIndex(where: { $0.reading == reading && $0.text == text }) {
             var entry = entries.remove(at: i)
             entry.isSentence = isSentence ?? entry.isSentence
@@ -200,10 +203,33 @@ public final class ConversionMemory {
 
     /// 打ちかけの読みで始まるものを、語、文の順に、それぞれ新しい順で返す。`converted` は今の読みの変換。
     /// 全体のほかに、助詞などの後ろも打ちかけとみなす (「これはがくしゅ」→「これは学習文字列」)。
-    func predictions(for reading: String, converted: String) -> [Prediction] {
+    /// 名前に続く「@」の後ろでは、覚えたドメインも返す。`context` は読みの前にある文字。
+    func predictions(for reading: String, converted: String, context: String = "") -> [Prediction] {
         let found = Self.search(reading, converted: converted) { typed, _ in matches(typed) }
         return Array(found.filter { !$0.entry.countsAsSentence }.prefix(Self.maxWords)
             + found.filter(\.entry.countsAsSentence).prefix(Self.maxSentences))
+            + domainPredictions(for: reading, converted: converted, context: context)
+    }
+
+    /// 確定した文字の中のメールアドレスのドメインを、「@」から後ろだけで覚える。
+    func useDomains(in reading: String, as text: String, context: String) {
+        let found = MailDomain.domains(in: reading, context: context).filter { text.contains($0) && $0.count <= Self.maxReading + 1 }
+        guard !found.isEmpty else { return }
+        for domain in found.map({ $0.lowercased() }) {
+            entries.removeAll { $0.reading == domain && $0.text == domain }
+            entries.append(Entry(reading: domain, text: domain, plain: domain, isChosen: false, isSentence: false))
+        }
+        trim()
+        save()
+    }
+
+    /// 新しい順。
+    private func domainPredictions(for reading: String, converted: String, context: String) -> [Prediction] {
+        guard let typed = MailDomain.typing(reading, context: context), converted.hasSuffix(typed) else { return [] }
+        return entries.reversed()
+            .filter { $0.reading.first == "@" && $0.text != typed && $0.reading.hasPrefix(typed.lowercased()) }
+            .prefix(Self.maxWords)
+            .map { Prediction(text: converted.dropLast(typed.count) + $0.text, reading: reading.dropLast(typed.count) + $0.reading, entry: $0) }
     }
 
     /// 読みの全体と、助詞などの後ろを `matches` で探す。後ろのときは true を渡す。
@@ -225,7 +251,7 @@ public final class ConversionMemory {
     private func matches(_ typed: String) -> [Entry] {
         let typed = Array(typed)
         var exact: [Entry] = [], loose: [Entry] = []
-        for entry in entries.reversed() where typed.count >= (entry.countsAsSentence ? Self.sentenceTyped : 1) {
+        for entry in entries.reversed() where entry.reading.first != "@" && typed.count >= (entry.countsAsSentence ? Self.sentenceTyped : 1) {
             switch Self.match(typed[...], Array(entry.reading)) {
             case .exact: exact.append(entry)
             case .loose: loose.append(entry)

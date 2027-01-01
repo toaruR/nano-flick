@@ -1497,6 +1497,52 @@ final class ComposerTests {
         #expect(field.text == "ニホン")
     }
 
+    /// 英字キーで打つ。エンジンは何も返さない。
+    private func typeLetters(_ text: String, _ composer: Composer) throws {
+        for c in text {
+            composer.typeText(String(c))
+            if field.marked.isEmpty { continue }
+            composer.receive([], for: try #require(requests.last).id)
+        }
+    }
+
+    @Test func mailDomainIsLearnedAndOfferedAfterAnotherName() throws {
+        let composer = makeComposer()
+        try typeLetters("taro@Example.com", composer)
+        composer.enter()
+        #expect(field.text == "taro@Example.com")
+        composer.insertDirectly("\n")
+
+        try typeLetters("hanako@", composer)
+        #expect(composer.choices == ["hanako@", "hanako@example.com"])
+        try typeLetters("ex", composer)
+        composer.choose(try #require(composer.choices.firstIndex(of: "hanako@example.com")))
+        #expect(field.text == "taro@Example.com\nhanako@example.com" && field.marked.isEmpty)
+        composer.insertDirectly("\n")
+
+        // 名前を先に確定していても、ドメインを出す
+        try typeLetters("jiro", composer)
+        composer.enter()
+        try typeLetters("@", composer)
+        #expect(composer.choices == ["@", "@example.com"])
+
+        // 長押しで消せる
+        let index = try #require(composer.choices.firstIndex(of: "@example.com"))
+        composer.forget(try #require(composer.learned(at: index)))
+        #expect(composer.choices == ["@"])
+    }
+
+    @Test func accountNameIsNeitherLearnedNorOfferedDomains() throws {
+        memory.useDomains(in: "taro@example.com", as: "taro@example.com", context: "")
+        let composer = makeComposer()
+        try typeLetters("@", composer)
+        #expect(field.text == "@" && field.marked.isEmpty)
+        try typeLetters("taro", composer)
+        composer.enter()
+        #expect(field.text == "@taro")
+        #expect(memory.entries.filter { $0.text.contains("@") }.map(\.text) == ["@example.com"])
+    }
+
     @Test func typedEnglishWordIsLearnedAndPredictedNextTime() throws {
         lookup = makeLookup()
         let composer = makeComposer()

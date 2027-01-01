@@ -244,7 +244,7 @@ public enum Layouts {
     private static func qwertyKeys(_ id: LayoutId, needsGlobe: Bool, isComposing: Bool, enterLabel: String, numberShift: Bool) -> [FlickKey] {
         let rows = id == .qwerty ? qwertyAlphaRows : (numberShift ? qwertySymbolRows : qwertyNumberRows)
         var keys: [FlickKey] = []
-        keys.reserveCapacity(34)
+        keys.reserveCapacity(35)
 
         for (index, label) in rows[0].enumerated() {
             keys.append(FlickKey("qr0_\(index)", Double(index), 0, totalColumns: 10, label, .text(label)))
@@ -271,8 +271,11 @@ public enum Layouts {
         if needsGlobe {
             keys.append(FlickKey("qGlobe", 3, 3, columns: 1, totalColumns: 10, "🌐", .nextKeyboard, name: "次のキーボード"))
         }
-        keys.append(FlickKey("qSpace", needsGlobe ? 4 : 3, 3, columns: needsGlobe ? 3 : 4, totalColumns: 10,
+        // 数字と記号の配列は上の段に「@」があるので、その分も空白に使う
+        let hasAt = id == .qwerty
+        keys.append(FlickKey("qSpace", needsGlobe ? 4 : 3, 3, columns: (needsGlobe ? 3 : 4) - (hasAt ? 1 : 0), totalColumns: 10,
                              isComposing ? "変換" : "空白", .space))
+        if hasAt { keys.append(FlickKey("qAt", 6, 3, columns: 1, totalColumns: 10, "@", .text("@"))) }
         keys.append(FlickKey("qDot", 7, 3, columns: 1, totalColumns: 10, ".", .text(".")))
         keys.append(FlickKey("qEnter", 8, 3, columns: 2, totalColumns: 10, isComposing ? "確定" : enterLabel, .enter))
         return keys

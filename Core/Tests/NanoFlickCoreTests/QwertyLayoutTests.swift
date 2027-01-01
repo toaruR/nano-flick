@@ -44,7 +44,8 @@ struct QwertyLayoutTests {
     func qwertyAlphaStructure() {
         for needsGlobe in [false, true] {
             let keys = Layouts.keys(.qwerty, needsGlobe: needsGlobe, isComposing: false, enterLabel: "改行", qwertyEnabled: true)
-            #expect(keys.count == (needsGlobe ? 34 : 33))
+            #expect(keys.count == (needsGlobe ? 35 : 34))
+            #expect(keys.first { $0.slot == "qAt" }?.action == .text("@"))
             #expect(keys.first { $0.slot == "qKana" }?.action == .switchLayout(.kana))
             #expect(keys.first { $0.slot == "qKana" }?.label == "あいう")
             #expect(keys.first { $0.slot == "qMode" }?.action == .switchLayout(.qwertyNumber))

@@ -136,6 +136,36 @@ struct ConversionMemoryTests {
         #expect(ConversionMemory(old).text(for: "けんじ") == "賢治")
     }
 
+    @Test func onlyWholeMailDomainsAreLearned() {
+        func learned(_ reading: String, as text: String? = nil, after context: String = "") -> [String] {
+            let memory = ConversionMemory()
+            memory.useDomains(in: reading, as: text ?? reading, context: context)
+            return memory.entries.map(\.text)
+        }
+        #expect(learned("taro.yamada@mail.example.co.jp") == ["@mail.example.co.jp"])
+        #expect(learned("れんらくはtaro@example.comへ", as: "連絡はtaro@example.comへ") == ["@example.com"])
+        #expect(learned("@example.com", after: "taro") == ["@example.com"])
+        #expect(learned("taro@example.com.") == ["@example.com"])
+        // SNS の ID、打ちかけ、変換で変わったもの
+        #expect(learned("@taro").isEmpty && learned("@taro.yamada").isEmpty && learned("よろしく@taro").isEmpty)
+        #expect(learned("taro@example").isEmpty && learned("taro@example.c").isEmpty && learned("taro@example..com").isEmpty)
+        #expect(learned("taro@example.com", as: "taro＠example.com").isEmpty)
+        // 「@」の後ろは 24 字まで
+        #expect(learned("taro@" + String(repeating: "a", count: 20) + ".com").count == 1)
+        #expect(learned("taro@" + String(repeating: "a", count: 21) + ".com").isEmpty)
+    }
+
+    @Test func domainsFollowTheConvertedTextNewestFirst() {
+        let memory = ConversionMemory()
+        for domain in ["a.example", "b.example", "c.example", "d.example", "b.example"] {
+            memory.useDomains(in: "x@" + domain, as: "x@" + domain, context: "")
+        }
+        func predict(_ reading: String, _ converted: String) -> [String] { memory.predictions(for: reading, converted: converted).map(\.text) }
+        #expect(predict("れんらくはy@", "連絡はy@") == ["連絡はy@b.example", "連絡はy@d.example", "連絡はy@c.example"])
+        #expect(predict("y@a", "y@a") == ["y@a.example"])
+        #expect(predict("y@a.example", "y@a.example").isEmpty && predict("@", "@").isEmpty && predict("y@", "y＠").isEmpty)
+    }
+
     @Test func englishWordsAreLearnedAndPredicted() {
         let memory = ConversionMemory()
         func predict(_ reading: String) -> [String] { memory.predictions(for: reading, converted: reading).map(\.text) }

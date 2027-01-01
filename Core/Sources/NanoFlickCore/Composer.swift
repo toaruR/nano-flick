@@ -239,7 +239,7 @@ public final class Composer {
         }
         if !isComposing {
             // 記号だけを変換しても意味がないので、文の途中でなければそのまま入れる
-            guard Kana.isKana(c) || Kana.isASCIIAlphanumeric(c) else {
+            guard Kana.isKana(c) || Kana.isASCIIAlphanumeric(c) || startsDomain(String(c)) else {
                 insertDirectly(String(c))
                 return
             }
@@ -256,9 +256,12 @@ public final class Composer {
     /// 英数キーの字。英数字からも未確定を始める。
     public func typeText(_ text: String) {
         dropIfLost()
-        guard isComposing || text.first.map(Kana.isASCIIAlphanumeric) == true else { return insertDirectly(text) }
+        guard isComposing || text.first.map(Kana.isASCIIAlphanumeric) == true || startsDomain(text) else { return insertDirectly(text) }
         for c in text { type(c) }
     }
+
+    /// 先に確定した名前に続く「@」。ドメインの候補を出せるように、未確定を始める。
+    private func startsDomain(_ text: String) -> Bool { text == "@" && currentText().last.map(MailDomain.isName) == true }
 
     /// 英字や数字など。未確定があれば確定して、その後ろに入れる。
     public func insertDirectly(_ text: String) {
@@ -915,6 +918,7 @@ public final class Composer {
             breakChain()
             return nil
         }
+        memory.useDomains(in: String(reading), as: shown, context: context)
         if !clauses.isEmpty {
             let kana = learnedReading(through: clauses.count - 1)
             let text = clauses.map(\.text).joined()
@@ -1187,7 +1191,8 @@ public final class Composer {
         var seen = Set<String>()
         hasAll = false
         let options = Kana.monthOptions(kana) + results
-        let literal = kana.allSatisfy(Kana.isASCIIAlphanumeric) ? [kana] : []
+        // アドレスは、エンジンが使えないときも候補を出す
+        let literal = kana.allSatisfy(Kana.isASCIIAlphanumeric) || MailDomain.isPlainAddress(kana) ? [kana] : []
         var recalled = recalling(Kana.keepingLiterals(kana, in: literal + options), kana).filter { !$0.isEmpty }
         // 短い読みで登録した長い語が勝手に入らないよう、選んで覚えるまでは 2 番目に置く
         let registered = dictionary.texts(for: kana)
@@ -1206,7 +1211,7 @@ public final class Composer {
         let wholeLearned = results.isEmpty ? [] : (memory?.wholeCorrections(for: kana) ?? [])
         let wholeLearnedTexts = Set(wholeLearned.map(\.text))
         predictions = results.isEmpty ? [] : (dictionary.predictions(for: kana, converted: results[0])
-            + (memory?.predictions(for: kana, converted: results[0]) ?? []))
+            + (memory?.predictions(for: kana, converted: results[0], context: context) ?? []))
             .filter { !wholeLearnedTexts.contains($0.text) && seen.insert($0.text).inserted }
         candidates.insert(contentsOf: predictions.map(\.text), at: firstPrediction)
         converted += predictions.count
