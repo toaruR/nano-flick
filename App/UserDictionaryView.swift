@@ -14,13 +14,15 @@ struct UserDictionaryView: View {
     @State private var dictionary = UserDictionary.load()
     @State private var draft: Draft?
     @State private var message: String?
+    @State private var sendFailed = false
 
     var body: some View {
         List {
             Section {
                 Button("語を登録") { draft = Draft(old: nil) }
                     .disabled(dictionary.words.count >= UserDictionary.limit)
-                if !dictionary.words.isEmpty || message != nil {
+                // 共有の場所に書ける署名では、書けなかったときだけ送り直せるようにする
+                if SharedFolder.group == nil ? (!dictionary.words.isEmpty || message != nil) : sendFailed {
                     Button("キーボードへ送り直す") { send() }
                 }
                 if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
@@ -66,8 +68,10 @@ struct UserDictionaryView: View {
             } else {
                 KeyboardMail.send(dictionary.data, as: UserDictionary.packageType)
             }
+            sendFailed = false
             message = KeyboardMail.notice("反映されます")
         } catch {
+            sendFailed = true
             message = "キーボードに伝えられませんでした。もう一度試してください。"
         }
     }

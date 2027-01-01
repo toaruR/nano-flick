@@ -129,6 +129,9 @@ struct StoreSection: View {
 
     var body: some View {
         Section {
+            if store.state == .notStarted || store.state == .expired {
+                BoardDemo().listRowInsets(EdgeInsets())
+            }
             switch store.state {
             case .notStarted:
                 Text("盤面の形、キーの位置と大きさ、背景画像を、手に合わせて変えられます。まず \(Entitlement.trialDays) 日間、無料で試せます。")

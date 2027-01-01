@@ -9,8 +9,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "33"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "34"
     # ストア用のビルドでは、xcodebuild に NANOFLICK_STORE=STORE を渡す。盤面の調整が、体験と買い切りの対象になる
     NANOFLICK_STORE: ""
 packages:
