@@ -96,6 +96,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
             anchor.leadingAnchor.constraint(equalTo: view.leadingAnchor), anchor.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         for part in [background, bar, adjustBar, eraseBar, forgetBar, board, panel, symbols, flickGuide] { view.addSubview(part) }
+        flickGuide.coveredViews = [bar, board]
         board.onAction = { [weak self] in self?.perform($0, near: $1) }
         board.onPress = { [weak self] in
             self?.giveFeedback()
@@ -509,7 +510,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         }
         let rect = board.convert(state.keyRect, to: flickGuide)
         flickGuide.show(labels: labels, direction: state.direction,
-                        anchor: CGPoint(x: rect.midX, y: rect.midY), keySize: rect.size)
+                        anchor: CGPoint(x: rect.midX, y: rect.midY), keySize: rect.size, imageOpacity: background.keyOpacity)
     }
 
     // MARK: - 絵文字と顔文字
