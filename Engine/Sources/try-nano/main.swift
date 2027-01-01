@@ -62,6 +62,17 @@ func run() throws {
     composer.enter()
     check(!composer.isComposing, "確定: " + field.text)
 
+    // 数字を打って ⌫ で短くする (前の計算の先頭と同じ形になり、落ちたことがある)
+    field.text = ""
+    composer.enterField()
+    for c in "123" {
+        composer.type(c)
+        composer.settle()
+    }
+    composer.delete()
+    check(composer.isComposing && composer.candidates.contains("12"), "数字の⌫: " + composer.candidates.prefix(3).joined(separator: " / "))
+    composer.commit()
+
     // 文節
     field.text = ""
     composer.enterField()
