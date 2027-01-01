@@ -79,7 +79,7 @@ func makeLookup(extraCorrections: [String] = []) -> LookupDictionary {
     }
 
     @Test(arguments: [true, false]) func symbolKeysReplaceTheCloseKey(needsGlobe: Bool) {
-        for id in LayoutId.allCases {
+        for id in LayoutId.allCases where !id.isQwerty {
             let keys = Layouts.keys(id, needsGlobe: needsGlobe, isComposing: false, enterLabel: "改行")
             #expect(keys.contains { $0.action == .symbols(.emoji) } && keys.contains { $0.action == .symbols(.kaomoji) })
             #expect(!keys.contains { $0.action == .dismiss })

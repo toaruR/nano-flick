@@ -12,6 +12,8 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var haptics = false
     /// 確定したあと、前に続けて使った文や文節を候補の帯に出す。オフの間は覚えもしない。
     public var predictsNext = true
+    /// 英字入力に QWERTY 配列を使う。
+    public var qwerty = false
 
     public init() {}
 
@@ -22,6 +24,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         clicks = try values.decodeIfPresent(Bool.self, forKey: .clicks) ?? true
         haptics = try values.decodeIfPresent(Bool.self, forKey: .haptics) ?? false
         predictsNext = try values.decodeIfPresent(Bool.self, forKey: .predictsNext) ?? true
+        qwerty = try values.decodeIfPresent(Bool.self, forKey: .qwerty) ?? false
     }
 
     private static let key = "settings"

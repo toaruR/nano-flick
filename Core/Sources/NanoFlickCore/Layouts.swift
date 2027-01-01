@@ -3,13 +3,15 @@
 import Foundation
 
 public enum LayoutId: String, Sendable, CaseIterable {
-    case kana, abc, number
+    case kana, abc, number, qwerty, qwertyNumber
+
+    public var isQwerty: Bool { self == .qwerty || self == .qwertyNumber }
 
     var label: String {
         switch self {
         case .kana: "あいう"
-        case .abc: "ABC"
-        case .number: "123"
+        case .abc, .qwerty: "ABC"
+        case .number, .qwertyNumber: "123"
         }
     }
 }
@@ -67,10 +69,10 @@ public struct FlickKey: Sendable, Equatable {
     /// false なら、今は押しても何も起きない。
     public let isEnabled: Bool
 
-    init(_ slot: String, _ column: Double, _ row: Int, columns: Double = 1, rows: Int = 1, _ label: String, _ action: KeyAction,
+    init(_ slot: String, _ column: Double, _ row: Int, columns: Double = 1, rows: Int = 1, totalColumns: Double = 5, _ label: String, _ action: KeyAction,
          flicks: [FlickDirection: KeyAction] = [:], name: String? = nil, isEnabled: Bool = true) {
         self.slot = slot
-        rect = BoardRect(column / 5, Double(row) / 4, columns / 5, Double(rows) / 4)
+        rect = BoardRect(column / totalColumns, Double(row) / 4, columns / totalColumns, Double(rows) / 4)
         self.label = label
         self.name = name ?? label
         self.action = action
@@ -157,14 +159,42 @@ public enum Layouts {
         "()[] ", "0〜…  ", ".,-/ ",
     ]
 
-    public static func keys(_ id: LayoutId, needsGlobe: Bool, isComposing: Bool, enterLabel: String) -> [FlickKey] {
+    private static let qwertyAlphaRows = [
+        ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+        ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
+        ["z", "x", "c", "v", "b", "n", "m"],
+    ]
+    private static let qwertyNumberRows = [
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""],
+        [".", ",", "?", "!", "'", "_", "+"],
+    ]
+    private static let qwertySymbolRows = [
+        ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="],
+        ["_", "\\", "|", "~", "<", ">", "¥", "€", "£", "°"],
+        [".", ",", "?", "!", "'", "`", "/"],
+    ]
+
+    public static func keys(
+        _ id: LayoutId,
+        needsGlobe: Bool,
+        isComposing: Bool,
+        enterLabel: String,
+        qwertyEnabled: Bool = false,
+        qwertyNumberShift: Bool = false
+    ) -> [FlickKey] {
+        if id.isQwerty {
+            return qwertyKeys(id, needsGlobe: needsGlobe, isComposing: isComposing, enterLabel: enterLabel, numberShift: qwertyNumberShift)
+        }
         // タップで、かな、数字、英字の順に替わる。弾けば直接選べる
+        let english: LayoutId = qwertyEnabled ? .qwerty : .abc
         let (next, name): (LayoutId, String) = switch id {
         case .kana: (.number, "数字と英字")
-        case .number: (.abc, "英字")
+        case .number: (english, "英字")
         case .abc: (.kana, "かな")
+        case .qwerty, .qwertyNumber: (.kana, "かな")
         }
-        let direct: [FlickDirection: LayoutId] = [.left: .number, .right: .abc, .up: .kana]
+        let direct: [FlickDirection: LayoutId] = [.left: .number, .right: english, .up: .kana]
         var keys = [
             FlickKey("side0", 0, 0, id == .kana ? "数英" : next.label, .switchLayout(next),
                      flicks: direct.filter { $0.value != id }.mapValues { .switchLayout($0) }, name: name),
@@ -184,6 +214,7 @@ public enum Layouts {
         case .kana: kana
         case .abc: abc
         case .number: number
+        case .qwerty, .qwertyNumber: abc
         }
         for (index, characters) in table.enumerated() {
             let slot = "key\(index)", column = Double(1 + index % 3), row = index / 3
@@ -202,10 +233,48 @@ public enum Layouts {
             case .kana: index == 11 ? "、。?!" : String(characters.prefix(1))
             case .abc: characters.trimmingCharacters(in: .whitespaces)
             case .number: index == 9 ? "()[]" : index == 11 ? ".,-/" : String(characters.prefix(1))
+            case .qwerty, .qwertyNumber: characters.trimmingCharacters(in: .whitespaces)
             }
             let tap = actions.removeValue(forKey: .center)!
             keys.append(FlickKey(slot, column, row, label, tap, flicks: actions))
         }
+        return keys
+    }
+
+    private static func qwertyKeys(_ id: LayoutId, needsGlobe: Bool, isComposing: Bool, enterLabel: String, numberShift: Bool) -> [FlickKey] {
+        let rows = id == .qwerty ? qwertyAlphaRows : (numberShift ? qwertySymbolRows : qwertyNumberRows)
+        var keys: [FlickKey] = []
+        keys.reserveCapacity(34)
+
+        for (index, label) in rows[0].enumerated() {
+            keys.append(FlickKey("qr0_\(index)", Double(index), 0, totalColumns: 10, label, .text(label)))
+        }
+        let row1Offset = id == .qwerty ? 0.5 : 0.0
+        for (index, label) in rows[1].enumerated() {
+            keys.append(FlickKey("qr1_\(index)", row1Offset + Double(index), 1, totalColumns: 10, label, .text(label)))
+        }
+
+        let shiftLabel = id == .qwerty ? "⇧" : (numberShift ? "123" : "#+=")
+        let shiftName = id == .qwerty ? "大文字" : (numberShift ? "数字に戻す" : "記号を切り替え")
+        keys.append(FlickKey("qShift", 0, 2, columns: 1.5, totalColumns: 10, shiftLabel, .shift, name: shiftName))
+        for (index, label) in rows[2].enumerated() {
+            keys.append(FlickKey("qr2_\(index)", 1.5 + Double(index), 2, totalColumns: 10, label, .text(label)))
+        }
+        keys.append(FlickKey("qDelete", 8.5, 2, columns: 1.5, totalColumns: 10, "⌫", .delete, name: "削除"))
+
+        keys.append(FlickKey("qKana", 0, 3, columns: 1.5, totalColumns: 10, "あいう", .switchLayout(.kana), name: "かな"))
+        if id == .qwerty {
+            keys.append(FlickKey("qMode", 1.5, 3, columns: 1.5, totalColumns: 10, "123", .switchLayout(.qwertyNumber), name: "数字と記号"))
+        } else {
+            keys.append(FlickKey("qMode", 1.5, 3, columns: 1.5, totalColumns: 10, "ABC", .switchLayout(.qwerty), name: "英字"))
+        }
+        if needsGlobe {
+            keys.append(FlickKey("qGlobe", 3, 3, columns: 1, totalColumns: 10, "🌐", .nextKeyboard, name: "次のキーボード"))
+        }
+        keys.append(FlickKey("qSpace", needsGlobe ? 4 : 3, 3, columns: needsGlobe ? 3 : 4, totalColumns: 10,
+                             isComposing ? "変換" : "空白", .space))
+        keys.append(FlickKey("qDot", 7, 3, columns: 1, totalColumns: 10, ".", .text(".")))
+        keys.append(FlickKey("qEnter", 8, 3, columns: 2, totalColumns: 10, isComposing ? "確定" : enterLabel, .enter))
         return keys
     }
 }

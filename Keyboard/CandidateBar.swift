@@ -53,8 +53,9 @@ final class CandidateBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ state: CandidateState, reading edited: (text: String, caret: Int)?, meaning text: String?, status statusText: String, slot: Int, canAdjust: Bool, isPredictingNext: Bool, isExpanded: Bool) {
+    func show(_ state: CandidateState, reading edited: (text: String, caret: Int)?, meaning text: String?, status statusText: String, slot: Int, canDismiss: Bool, canAdjust: Bool, isPredictingNext: Bool, isExpanded: Bool) {
         let isEmpty = state.titles.isEmpty && edited == nil
+        let showsIdleControls = isEmpty || isPredictingNext
         reading.isHidden = edited == nil
         if let edited { reading.show(edited.text, caret: edited.caret) }
         list.isHidden = isEmpty || edited != nil
@@ -62,8 +63,8 @@ final class CandidateBar: UIView {
         meaning.text = isEmpty || isExpanded ? nil : text
         status.isHidden = !isEmpty
         status.text = statusText
-        adjust.isHidden = !((isEmpty || isPredictingNext) && canAdjust)
-        dismiss.isHidden = adjust.isHidden
+        adjust.isHidden = !(showsIdleControls && canAdjust)
+        dismiss.isHidden = !(showsIdleControls && canDismiss)
         slots.isHidden = !(isEmpty && canAdjust)
         slots.selectedSegmentIndex = slot
         expand.isHidden = isPredictingNext || !(state.titles.count > 3 || isExpanded)
@@ -74,7 +75,8 @@ final class CandidateBar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let side: CGFloat = !adjust.isHidden ? 96 : expand.isHidden ? 0 : 40
+        let rightButtons: CGFloat = (!adjust.isHidden ? 48 : 0) + (!dismiss.isHidden ? 48 : 0)
+        let side: CGFloat = rightButtons > 0 ? rightButtons : expand.isHidden ? 0 : 40
         // 意味があるときだけ、候補の下に 1 行を空ける
         let caption: CGFloat = meaning.text == nil ? 0 : 13
         list.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - side), height: bounds.height - caption)
@@ -82,8 +84,10 @@ final class CandidateBar: UIView {
         meaning.frame = CGRect(x: 14, y: bounds.height - caption - 1, width: max(0, bounds.width - side - 18), height: caption)
         expand.frame = CGRect(x: bounds.width - 40, y: 0, width: 40, height: bounds.height)
         slots.frame = CGRect(x: 6, y: 6, width: 108, height: bounds.height - 12)
-        status.frame = CGRect(x: 122, y: 0, width: max(0, bounds.width - 122 - 100), height: bounds.height)
-        dismiss.frame = CGRect(x: bounds.width - 96, y: 0, width: 48, height: bounds.height)
+        let statusLeft: CGFloat = slots.isHidden ? 12 : 122
+        let statusRight: CGFloat = rightButtons > 0 ? rightButtons + 4 : 4
+        status.frame = CGRect(x: statusLeft, y: 0, width: max(0, bounds.width - statusLeft - statusRight), height: bounds.height)
+        dismiss.frame = CGRect(x: bounds.width - (adjust.isHidden ? 48 : 96), y: 0, width: 48, height: bounds.height)
         adjust.frame = CGRect(x: bounds.width - 48, y: 0, width: 48, height: bounds.height)
     }
 }

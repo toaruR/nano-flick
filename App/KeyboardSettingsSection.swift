@@ -29,6 +29,7 @@ struct KeyboardSettingsSection: View {
             Toggle("キーを押したときの音", isOn: $settings.clicks)
             Toggle("キーを押したときの振動", isOn: $settings.haptics)
             Toggle("続きの予測", isOn: $settings.predictsNext)
+            Toggle("英字をQWERTY配列にする", isOn: $settings.qwerty)
             Toggle("メモリと変換の速さを表示", isOn: $settings.showsStatus)
             Button("設定をキーボードへ送り直す") { send() }
             Button("学習を消す", role: .destructive) { isAsking = true }

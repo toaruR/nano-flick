@@ -47,7 +47,10 @@ private final class KeyCapView: UIView {
     private var isSelected = false
     /// 背景画像があるときのキーの濃さ。
     private var imageOpacity: Double?
+    /// QWERTY などの詰めた配列か。
+    private var isCompact = false
     private var corners: [CGPoint] = []
+    private var cornerRadius: CGFloat = 8
 
     override static var layerClass: AnyClass { CAShapeLayer.self }
     private var shape: CAShapeLayer { layer as! CAShapeLayer }
@@ -77,13 +80,14 @@ private final class KeyCapView: UIView {
         return true
     }
 
-    func configure(key: FlickKey, letterCase: LetterCase, isSelected: Bool, imageOpacity: Double?) {
+    func configure(key: FlickKey, letterCase: LetterCase, isSelected: Bool, imageOpacity: Double?, isCompact: Bool) {
         guard self.key != key || self.letterCase != letterCase || self.isSelected != isSelected
-            || self.imageOpacity != imageOpacity else { return }
+            || self.imageOpacity != imageOpacity || self.isCompact != isCompact else { return }
         self.imageOpacity = imageOpacity
         self.key = key
         self.letterCase = letterCase
         self.isSelected = isSelected
+        self.isCompact = isCompact
         accessibilityLabel = key.name
         accessibilityTraits = key.isEnabled ? .keyboardKey : [.keyboardKey, .notEnabled]
         refresh()
@@ -97,20 +101,22 @@ private final class KeyCapView: UIView {
     }
 
     /// corners は親 View の座標。
-    func place(corners: [CGPoint], center: CGPoint) {
-        guard self.corners != corners else { return }
+    func place(corners: [CGPoint], center: CGPoint, radius: CGFloat = 8) {
+        guard self.corners != corners || self.cornerRadius != radius else { return }
         self.corners = corners
+        self.cornerRadius = radius
         let xs = corners.map(\.x), ys = corners.map(\.y)
         let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         frame = box
         let local = corners.map { CGPoint(x: $0.x - box.minX, y: $0.y - box.minY) }
-        shape.path = Self.roundedPath(local, radius: 8)
+        shape.path = Self.roundedPath(local, radius: radius)
         shape.shadowPath = shape.path
         // 斜めのボタンでは外接矩形より狭いので、辺の長さから文字の幅を決める
         func side(_ a: Int, _ b: Int) -> CGFloat { hypot(local[a].x - local[b].x, local[a].y - local[b].y) }
-        let size = CGSize(width: max(8, min(side(0, 1), side(3, 2)) - 6), height: max(8, min(side(0, 3), side(1, 2)) - 4))
+        let horizontalInset: CGFloat = radius < 7 ? 3 : 6
+        let size = CGSize(width: max(8, min(side(0, 1), side(3, 2)) - horizontalInset), height: max(8, min(side(0, 3), side(1, 2)) - 4))
         let middle = CGPoint(x: center.x - box.minX, y: center.y - box.minY)
         label.bounds.size = size
         label.center = middle
@@ -140,6 +146,7 @@ private final class KeyCapView: UIView {
         case .symbols(.emoji): "face.smiling"
         case .shift where letterCase.isLocked: "capslock.fill"
         case .shift where letterCase.isUpper: "shift.fill"
+        case .shift where key?.label == "⇧": "shift"
         default: nil
         }
     }
@@ -147,7 +154,8 @@ private final class KeyCapView: UIView {
     private func refresh() {
         guard let key else { return }
         let isCharacter = switch key.action {
-        case .kana, .text, .modifyKana, .shift, .space: true
+        case .kana, .text, .modifyKana, .space: true
+        case .shift: !isCompact
         default: false
         }
         let isCommit = key.action == .enter && key.label == "確定"
@@ -165,7 +173,8 @@ private final class KeyCapView: UIView {
             var text = flicked.map(key.preview) ?? key.label
             if letterCase.isUpper, isCharacter { text = text.uppercased() }
             label.text = text
-            label.font = .systemFont(ofSize: flicked != nil ? 28 : text.count == 1 ? 24 : 16)
+            let size: CGFloat = flicked != nil ? 28 : isCompact ? (text.count == 1 ? 21 : 14) : (text.count == 1 ? 24 : 16)
+            label.font = .systemFont(ofSize: size)
             label.textColor = foreground
         }
 
@@ -355,6 +364,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
 
     private var keys: [FlickKey] = []
     private var shape = BoardShape()
+    private var isCompact = false
     private var editTarget: BoardEditTarget?
     private var geometry: BoardGeometry?
     private var geometrySize = CGSize.zero
@@ -372,15 +382,23 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func apply(keys: [FlickKey], shape: BoardShape, letterCase: LetterCase, editTarget: BoardEditTarget?, selectedSlot: String?, imageOpacity: Double?) {
+    func apply(keys: [FlickKey], shape: BoardShape, letterCase: LetterCase, editTarget: BoardEditTarget?, selectedSlot: String?, imageOpacity: Double?, isCompact: Bool = false) {
         if self.editTarget != editTarget {
             cancelTouches()
             self.editTarget = editTarget
             showHandles(editTarget == .board)
         }
-        if self.shape != shape || self.keys.map(\.slot) != keys.map(\.slot) { geometry = nil }
+        let activeSlots = Set(keys.map(\.slot))
+        for (slot, cap) in caps where !activeSlots.contains(slot) {
+            cap.removeFromSuperview()
+            caps.removeValue(forKey: slot)
+        }
+        if self.shape != shape || self.isCompact != isCompact
+            || self.keys.map(\.slot) != keys.map(\.slot)
+            || self.keys.map(\.rect) != keys.map(\.rect) { geometry = nil }
         self.keys = keys
         self.shape = shape
+        self.isCompact = isCompact
         handles.shape = shape
         for key in keys {
             let cap = caps[key.slot] ?? {
@@ -392,7 +410,7 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
             }()
             cap.onActivate = { [weak self] in self?.onAction?(key.action, nil) }
             cap.configure(key: key, letterCase: letterCase, isSelected: key.slot == selectedSlot,
-                          imageOpacity: imageOpacity)
+                          imageOpacity: imageOpacity, isCompact: isCompact)
         }
         setNeedsLayout()
     }
@@ -407,11 +425,12 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         handles.frame = bounds
         guard bounds.width > 0, bounds.height > 0, geometry == nil || geometrySize != bounds.size else { return }
         let next = BoardGeometry(shape: shape, slots: keys.map { ($0.slot, $0.rect) },
-                                 width: Double(bounds.width), height: Double(bounds.height))
+                                 width: Double(bounds.width), height: Double(bounds.height), gap: isCompact ? 3 : 6)
         geometry = next
         geometrySize = bounds.size
+        let radius: CGFloat = isCompact ? 5 : 8
         for key in next.keys {
-            caps[key.slot]?.place(corners: key.corners.map { CGPoint($0) }, center: CGPoint(key.center))
+            caps[key.slot]?.place(corners: key.corners.map { CGPoint($0) }, center: CGPoint(key.center), radius: radius)
         }
     }
 
@@ -525,7 +544,9 @@ final class BoardView: UIView, UIInputViewAudioFeedback {
         case .editReading where press.slide != nil:
             break
         case .kana, .text, .modifyKana, .switchLayout:
-            let direction = FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
+            let direction: FlickDirection = press.key.flicks.isEmpty
+                ? .center
+                : FlickDirection(dx: Double(point.x - press.start.x), dy: Double(point.y - press.start.y))
             if let action = press.key.action(for: direction) { onAction?(action, press.neighbor.flatMap { $0.key.nearKana(for: direction, weight: $0.weight) }) }
         default:
             // 押し間違えたら、ボタンの外で離せば取り消せる

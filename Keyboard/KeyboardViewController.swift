@@ -49,6 +49,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     private static let firstBackgroundRetry: TimeInterval = 1
     private var layout = LayoutId.kana
     private var letterCase = LetterCase()
+    private var qwertyNumberShift = false
 
     // 盤面の調整。形は縦と横で別に、キーボード自身の領域に保存する
     private var isLandscape = false
@@ -204,6 +205,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         Self.links.load(UserDefaults.standard.data(forKey: Self.linksKey))
         settings = KeyboardSettings.load()
         if hasFullAccess { receiveFromApp() }
+        syncLayoutForSettings()
         composer.dictionary = UserDictionary.load()
         composer.predictsNext = settings.predictsNext
         backgroundRetryDelay = Self.firstBackgroundRetry
@@ -379,8 +381,19 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         textDocumentProxy.keyboardType == .twitter && textDocumentProxy.autocorrectionType == .no && textDocumentProxy.returnKeyType == .done
     }
 
+    private func syncLayoutForSettings() {
+        if !settings.qwerty, layout.isQwerty {
+            layout = .abc
+            qwertyNumberShift = false
+        } else if settings.qwerty, layout == .abc {
+            layout = .qwerty
+            qwertyNumberShift = false
+        }
+    }
+
     private func refresh() {
         composer.convertsKana = !isReadingField
+        if layout.isQwerty, adjusting != nil { stopAdjusting() }
         let enter = switch textDocumentProxy.returnKeyType {
         case .go: "開く"
         case .search, .google, .yahoo: "検索"
@@ -389,8 +402,16 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         case .next: "次へ"
         default: "改行"
         }
-        board.apply(keys: Layouts.keys(layout, needsGlobe: needsInputModeSwitchKey, isComposing: composer.isComposing, enterLabel: enter),
-                    shape: shape, letterCase: letterCase, editTarget: adjusting, selectedSlot: selectedSlot, imageOpacity: background.keyOpacity)
+        board.apply(
+            keys: Layouts.keys(layout, needsGlobe: needsInputModeSwitchKey, isComposing: composer.isComposing,
+                               enterLabel: enter, qwertyEnabled: settings.qwerty, qwertyNumberShift: qwertyNumberShift),
+            shape: layout.isQwerty ? BoardShape() : shape,
+            letterCase: layout == .qwertyNumber ? LetterCase() : letterCase,
+            editTarget: layout.isQwerty ? nil : adjusting,
+            selectedSlot: layout.isQwerty ? nil : selectedSlot,
+            imageOpacity: background.keyOpacity,
+            isCompact: layout.isQwerty
+        )
         // 尋ねている間に候補が変わったら、尋ねるのをやめる
         if let learned = forgetting, adjusting != nil || erasing != nil || !composer.choices.contains(learned.text) { forgetting = nil }
         bar.isHidden = adjusting != nil || erasing != nil || forgetting != nil
@@ -420,7 +441,7 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
     }
 
     private func showCandidates(status: String = "") {
-        bar.show(candidates, reading: composer.readingCaret.map { (String(composer.reading), $0) }, meaning: composer.meaning, status: status, slot: slots.current, canAdjust: !composer.isComposing, isPredictingNext: composer.isPredictingNext, isExpanded: isExpanded)
+        bar.show(candidates, reading: composer.readingCaret.map { (String(composer.reading), $0) }, meaning: composer.meaning, status: status, slot: slots.current, canDismiss: !composer.isComposing, canAdjust: !composer.isComposing && !layout.isQwerty, isPredictingNext: composer.isPredictingNext, isExpanded: isExpanded)
         panel.isHidden = !isExpanded
         let isCovered = isExpanded || symbolKind != nil
         board.isHidden = isCovered
@@ -439,18 +460,25 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
         composer.convertsKana = !isReadingField
         switch action {
         case .kana(let c): composer.type(c, near: near)
-        case .text(let text):  composer.typeText(letterCase.apply(to: text))
+        case .text(let text): composer.typeText(layout == .qwertyNumber ? text : letterCase.apply(to: text))
         case .modifyKana: composer.modifyLast()
         case .markKana(let mark): composer.modifyLast(mark)
         case .editReading: composer.editReading()
-        case .shift: letterCase.press(at: ProcessInfo.processInfo.systemUptime)
+        case .shift:
+            if layout == .qwertyNumber {
+                qwertyNumberShift.toggle()
+            } else {
+                letterCase.press(at: ProcessInfo.processInfo.systemUptime)
+            }
         case .moveCursor(let step): composer.moveCursor(by: step)
         case .delete: composer.delete()
         case .space: composer.space()
         case .enter: composer.enter()
         case .switchLayout(let next):
-            layout = next
+            layout = next == .abc && settings.qwerty ? .qwerty : next
             letterCase = LetterCase()
+            qwertyNumberShift = false
+            if layout.isQwerty { stopAdjusting() }
         case .symbols(let kind):
             composer.commit()
             openSymbols(kind)

@@ -1989,7 +1989,7 @@ final class ComposerTests {
 
 struct LayoutTests {
     @Test func keysFillTheBoardWithoutOverlap() {
-        for id in LayoutId.allCases {
+        for id in LayoutId.allCases where !id.isQwerty {
             for globe in [false, true] {
                 // 0.5 列ごとのマスに分けて数える
                 var cells = Set<Int>()
