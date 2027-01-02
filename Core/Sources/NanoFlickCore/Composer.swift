@@ -18,6 +18,8 @@ public protocol TextTarget: AnyObject {
     func deleteBackward()
     /// 範囲を選択している。
     var hasSelection: Bool { get }
+    /// パスワード欄やワンタイムコードなど、周辺文脈を候補ブーストに使わない欄。
+    var isPrivateField: Bool { get }
     func moveCaret(by offset: Int)
     /// 未確定の文字を、今のまま入力欄に残して終わらせる。
     func unmark()
@@ -25,6 +27,7 @@ public protocol TextTarget: AnyObject {
 
 public extension TextTarget {
     var hasSelection: Bool { false }
+    var isPrivateField: Bool { false }
 }
 
 public struct ConversionRequest: Sendable, Equatable {
@@ -179,6 +182,10 @@ public final class Composer {
     private var completions: [String] = []
     private let now: () -> Double
     private var context = ""
+    private var surroundingBefore = ""
+    private var surroundingAfter = ""
+    /// 改行後に documentContextBeforeInput が前の行を返さない iOS 欄向けの、同じ欄内の直近文脈（最大 800 文字）。
+    private var fieldHistory = ""
     private var requestId = 0
     /// 今の読みの変換結果がまだ届いていない。
     private var isWaiting = false
@@ -265,6 +272,16 @@ public final class Composer {
             }
             base = currentText()
             context = Self.usable(base)
+            if !target.isPrivateField && convertsKana {
+                let rawBefore = target.textBefore.count >= base.count ? target.textBefore : base
+                observeFieldContext(rawBefore)
+                surroundingBefore = fieldHistory.isEmpty ? SurroundingBoost.clipBefore(rawBefore) : fieldHistory
+                surroundingAfter = SurroundingBoost.clipAfter(target.textAfter)
+            } else {
+                fieldHistory = ""
+                surroundingBefore = ""
+                surroundingAfter = ""
+            }
         }
         setWord("")
         reading.append(c)
@@ -287,8 +304,10 @@ public final class Composer {
     public func insertDirectly(_ text: String) {
         dropIfLost()
         guard isComposing else {
+            observeFieldContext(target.textBefore)
             extendWord(with: text)
             target.insert(text)
+            appendFieldCommit(text)
             edited(context: nil)
             extendTrail(with: text)
             return
@@ -546,15 +565,20 @@ public final class Composer {
         let head = joined(...clause), rest = clauses[(clause + 1)...].map(\.text).joined()
         let left = Array(reading.dropFirst(clauses[...clause].reduce(0) { $0 + $1.length }))
         let before = context + head
+        let nextBefore = !target.isPrivateField && convertsKana ? SurroundingBoost.clipBefore(surroundingBefore + head) : ""
+        let nextAfter = !target.isPrivateField && convertsKana ? surroundingAfter : ""
         let kana = learnedReading(through: clause), leftNearby = Array(nearby.suffix(left.count))
         learnClauses(through: clause)
         let id = link(kana, as: head)
         if let id, let memory { links?.resolve(id, phrases: memory.phrases(kana, as: head, clauses: Array(clauses[...clause]))) }
         reset()
         target.insert(head)
+        appendFieldCommit(head)
         addToTrail(head, id: id)
         base = before
         context = Self.usable(before)
+        surroundingBefore = nextBefore
+        surroundingAfter = nextAfter
         reading = left
         nearby = leftNearby
         show(rest)
@@ -789,7 +813,17 @@ public final class Composer {
         }
         let registered = dictionary.texts(for: kana).filter { $0 != clauses[index].text }
         clauseOptions.removeAll(where: registered.contains)
-        clauseOptions.insert(contentsOf: registered, at: clauseOptions.firstIndex(of: clauses[index].text)! + 1)
+        let currentIndex = clauseOptions.firstIndex(of: clauses[index].text)!
+        clauseOptions.insert(contentsOf: registered, at: currentIndex + 1)
+        if !target.isPrivateField && convertsKana && (!surroundingBefore.isEmpty || !surroundingAfter.isEmpty) {
+            let hasKnown = memory?.text(for: kana).map { $0 != clauses[index].text } ?? false
+            let anchor = currentIndex + 1 + registered.count + (hasKnown ? 1 : 0)
+            let extraSurfaces = (lexicon?.allSurfaces(for: kana) ?? []) + [Kana.katakana(kana)]
+            clauseOptions = SurroundingBoost.boostWithExtras(
+                clauseOptions, extras: extraSurfaces, insertAt: anchor,
+                before: surroundingBefore, after: surroundingAfter
+            ).candidates
+        }
         clauseCorrections = [:]
         let found = lookup?.corrections(for: kana, converted: clauses[index].text, focused: true) ?? ReadingCorrections()
         // 範囲が読み全体に戻ったら、動かす前に出していた文中の補正も出す。覚えた語での補正は、予測に入っている
@@ -862,6 +896,11 @@ public final class Composer {
     public func dropIfLost(isNotified: Bool = false) -> Bool {
         if erasing != nil { return dropErasureIfLost(isNotified: isNotified) }
         guard isComposing else {
+            if !target.hasText {
+                fieldHistory = ""
+            } else if !target.isPrivateField && convertsKana {
+                observeFieldContext(target.textBefore)
+            }
             checkTrail(isNotified: isNotified)
             return false
         }
@@ -1054,6 +1093,7 @@ public final class Composer {
         breakChain()
         setWord("")
         committedContext = nil
+        fieldHistory = ""
         cannotRelease = false
     }
 
@@ -1299,6 +1339,31 @@ public final class Composer {
         committedContext = context
     }
 
+    private func observeFieldContext(_ text: String) {
+        guard !target.isPrivateField && convertsKana else {
+            fieldHistory = ""
+            return
+        }
+        guard !text.isEmpty else { return }
+        if fieldHistory.isEmpty || text.hasPrefix(fieldHistory) {
+            fieldHistory = SurroundingBoost.clipBefore(text)
+        } else if fieldHistory.hasSuffix(text) {
+            return
+        } else {
+            let sep = fieldHistory.hasSuffix("\n") || text.hasPrefix("\n") ? "" : "\n"
+            fieldHistory = SurroundingBoost.clipBefore(fieldHistory + sep + text)
+        }
+    }
+
+    private func appendFieldCommit(_ text: String) {
+        guard !target.isPrivateField && convertsKana else {
+            fieldHistory = ""
+            return
+        }
+        guard !text.isEmpty else { return }
+        fieldHistory = SurroundingBoost.clipBefore(fieldHistory + text)
+    }
+
     private func show(_ text: String) {
         shown = text
         takeBack()
@@ -1346,8 +1411,18 @@ public final class Composer {
         // 短い読みで登録した長い語が勝手に入らないよう、選んで覚えるまでは 2 番目に置く
         let registered = dictionary.texts(for: kana)
         if !registered.isEmpty { recalled = [recalled.first ?? kana] + registered + recalled.dropFirst() }
-        let results = recalled.filter { seen.insert($0).inserted }
+        var results = recalled.filter { seen.insert($0).inserted }
         firstPrediction = 1 + registered.filter { $0 != results[0] }.count
+        if !target.isPrivateField && convertsKana && (!surroundingBefore.isEmpty || !surroundingAfter.isEmpty) {
+            let extraSurfaces = (lexicon?.allSurfaces(for: kana) ?? []) + [Kana.katakana(kana)]
+            let boosted = SurroundingBoost.boostWithExtras(
+                results, extras: extraSurfaces, insertAt: firstPrediction,
+                before: surroundingBefore, after: surroundingAfter
+            )
+            results = boosted.candidates
+            for item in results { seen.insert(item) }
+            firstPrediction += boosted.promotedCount
+        }
         converted = results.count
         let first = results + [kana, Kana.katakana(kana)].filter { seen.insert($0).inserted }
         // 名指しで探している漢字と顔文字は、最初の変換のすぐ後ろに置く
@@ -1411,6 +1486,7 @@ public final class Composer {
         takeBack()
         reset()
         target.insert(text)
+        appendFieldCommit(text)
         edited(context: before)
         if id != nil {
             addToTrail(body, id: id)
@@ -1439,6 +1515,8 @@ public final class Composer {
         (wasPresent, includesMarked, hadText) = (false, false, false)
         (loose, looseContext) = (nil, nil)
         (isCleaning, hasPad) = (false, false)
+        surroundingBefore = ""
+        surroundingAfter = ""
         requestId += 1
     }
 }

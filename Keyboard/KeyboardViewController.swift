@@ -750,6 +750,19 @@ final class KeyboardViewController: UIInputViewController, TextTarget {
 
     var hasSelection: Bool { textDocumentProxy.selectedText?.isEmpty == false }
 
+    var isPrivateField: Bool {
+        if textDocumentProxy.isSecureTextEntry == true { return true }
+        if let type = textDocumentProxy.textContentType {
+            switch type {
+            case .password, .newPassword, .oneTimeCode, .creditCardNumber:
+                return true
+            default:
+                break
+            }
+        }
+        return false
+    }
+
     func deleteBackward() { textDocumentProxy.deleteBackward() }
 
     func unmark() { textDocumentProxy.unmarkText() }

@@ -64,6 +64,26 @@ public final class Lexicon {
         }
     }
 
+    /// その読みに登録されている全表記（Mozc + SudachiDict）。
+    func allSurfaces(for reading: String) -> [String] {
+        let key = Array(reading.utf8)
+        guard !key.isEmpty else { return [] }
+        return data.withUnsafeBytes { bytes in
+            let at = lowerBound(key, bytes)
+            guard at < count, bytes[range(readings, readingText, at, bytes)].elementsEqual(key) else { return [] }
+            let first = number(firsts + 4 * at, bytes), end = number(firsts + 4 * (at + 1), bytes)
+            guard first < end else { return [] }
+            var found: [String] = []
+            found.reserveCapacity(end - first)
+            for entry in first..<end {
+                let surfaceId = number(entries + 8 * entry, bytes)
+                let surface = String(decoding: bytes[range(surfaces, surfaceText, surfaceId, bytes)], as: UTF8.self)
+                if !surface.isEmpty { found.append(surface) }
+            }
+            return found
+        }
+    }
+
     /// その読みの Mozc 最小コスト。登録がなければ nil。
     func minMozcCost(for reading: String) -> Int32? {
         let key = Array(reading.utf8)
