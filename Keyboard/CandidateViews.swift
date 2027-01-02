@@ -45,7 +45,7 @@ private final class CandidateCell: UICollectionViewCell {
         label.font = .systemFont(ofSize: isAction ? 14 : 16, weight: isSelected || isAction ? .semibold : .regular)
         label.textColor = isAction ? .tintColor : .label
         plate.isHidden = !(isSelected || inGrid)
-        plate.backgroundColor = isSelected ? KeyColors.character : KeyColors.function
+        plate.backgroundColor = isSelected ? KeyColors.chosenCandidate : KeyColors.candidate
         plate.layer.cornerRadius = inGrid ? 8 : 6
         plate.layer.shadowColor = KeyColors.shadow.resolvedColor(with: traitCollection).cgColor
         plate.layer.shadowOpacity = 1

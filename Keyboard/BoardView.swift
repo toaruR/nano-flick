@@ -21,6 +21,9 @@ enum KeyColors {
     static let pressed = UIColor.systemGray3
     static let border = UIColor.separator
     static let shadow = UIColor.black.withAlphaComponent(0.25)
+    /// 候補。ダークでは、文字のキーの色が地の色に近く、選んでいる候補が沈むので、Android 版と同じ灰色で明るくする。
+    static let chosenCandidate = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0x4c / 255, green: 0x4c / 255, blue: 0x52 / 255, alpha: 1) : character.resolvedColor(with: $0) }
+    static let candidate = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0x2c / 255, green: 0x2c / 255, blue: 0x2e / 255, alpha: 1) : function.resolvedColor(with: $0) }
 }
 
 /// 調整しているもの。
