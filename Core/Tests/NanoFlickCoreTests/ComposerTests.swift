@@ -22,8 +22,19 @@ final class FakeField: TextTarget {
         return hidesOtherLines ? String(all.split(separator: "\n", omittingEmptySubsequences: false).last!) : all
     }
     var hasText: Bool { !reportsEmpty && !(text + marked + after).isEmpty }
+    /// 遅れている間にたまった未確定。最初のものは、遅れ始めたときに届いていなかった分。
+    private var late: [String]?
+    func startsOvertaking() {
+        late = [marked]
+        marked = ""
+    }
+    func catchUp() {
+        marked = late?.last ?? marked
+        late = nil
+    }
     func setMarked(_ text: String, caret: Int) {
-        marked = text
+        late?.append(text)
+        if late == nil { marked = text }
         self.caret = caret
         log.append("mark \(text)")
     }
@@ -1221,12 +1232,25 @@ final class ComposerTests {
         clock += 1
         field.log = []
         composer.releaseMark()
-        #expect(field.log == ["insert 日本 "])
+        #expect(field.log == ["mark ", "insert 日本 "])
         #expect(field.text == "日本 ")
         composer.dropIfLost()
         #expect(composer.isComposing)
         runNext()
-        #expect(field.log == ["insert 日本 ", "delete"] && field.text == "日本" && composer.isComposing)
+        #expect(field.log == ["mark ", "insert 日本 ", "delete"] && field.text == "日本" && composer.isComposing)
+    }
+
+    /// アプリが遅れていると、iOS は確定と削除を先に行い、未確定をあとから入れる。それでも文字が重ならない。
+    @Test func releaseSurvivesWritesThatOvertakeTheMark() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        field.startsOvertaking()
+        composer.releaseMark()
+        field.catchUp()
+        #expect(field.text == "日本 " && field.marked == "")
+        runNext()
+        #expect(field.text == "日本" && composer.isComposing)
     }
 
     /// 印を外す書き込みや空白を消す書き込みの直後に書くと、iOS が消した文字を戻すことがある。間を空け、打った順に行う。
