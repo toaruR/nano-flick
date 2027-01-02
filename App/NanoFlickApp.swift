@@ -97,16 +97,37 @@ struct ContentView: View {
 struct LicensesView: View {
     private static let files = (Bundle.main.urls(forResourcesWithExtension: "txt", subdirectory: "Licenses") ?? [])
         .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    private static let meaningSources = Bundle.main.builtInPlugInsURL?
+        .appendingPathComponent("Keyboard.appex/Dictionaries/meanings-sources.tsv")
+    private static let dictionaryRelease: URL? = {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return nil }
+        return URL(string: "https://github.com/toaruR/nano-flick/releases/tag/dictionary-data-v\(version)-\(build)")
+    }()
 
     var body: some View {
-        List(Self.files, id: \.self) { url in
-            NavigationLink(url.deletingPathExtension().lastPathComponent) {
-                ScrollView {
-                    Text((try? String(contentsOf: url, encoding: .utf8)) ?? "")
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
+        List {
+            Section("辞書データ") {
+                if let url = Self.dictionaryRelease { Link("この版の加工辞書を入手", destination: url) }
+                if let url = Self.meaningSources, FileManager.default.fileExists(atPath: url.path) {
+                    ShareLink(item: url) { Text("語義ごとの出典一覧を共有") }
+                }
+            }
+            Section("辞書の配布元と文書") {
+                Link("EDRDG のライセンス", destination: URL(string: "https://www.edrdg.org/edrdg/licence.html")!)
+                Link("JMdict の文書", destination: URL(string: "https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html")!)
+                Link("KRADFILE の文書", destination: URL(string: "https://www.edrdg.org/krad/kradinf.html")!)
+                Link("KANJIDIC2 の文書", destination: URL(string: "https://www.edrdg.org/kanjidic/kanjidic2_dtdh.html")!)
+            }
+            ForEach(Self.files, id: \.self) { url in
+                NavigationLink(url.deletingPathExtension().lastPathComponent) {
+                    ScrollView {
+                        Text((try? String(contentsOf: url, encoding: .utf8)) ?? "")
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                    }
                 }
             }
         }

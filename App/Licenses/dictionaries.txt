@@ -1,33 +1,64 @@
-テナリフリックの辞書は、次のデータから必要な部分を抜き出し、並べ替えて作ったものです。
-作った辞書と、作るための道具は https://github.com/toaruR/nano-flick の
-Dictionaries/ と tools/make-dictionaries.py にあります。
-どのデータの提供元も、テナリフリックを推奨、保証するものではありません。
+テナリフリックの辞書の出典と利用条件
 
-■ CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja)
-作った辞書も同じ CC BY-SA 4.0 で提供します。
+以下は iPhone 版と Android 版の辞書データの一覧です。アプリのコードの MIT ライセンスとは別に、辞書ごとの条件が適用されます。配布元はテナリフリックを推奨・保証するものではありません。
 
-- JMdict (jmdict、translations)、KRADFILE、KANJIDIC2 (kanji-parts)
-  This application uses the JMdict/EDICT, KRADFILE and KANJIDIC dictionary files.
-  These files are the property of the Electronic Dictionary Research and
-  Development Group, and are used in conformance with the Group's licence.
-  https://www.edrdg.org/  https://www.edrdg.org/edrdg/licence.html
-  KRADFILE: Copyright 2001/2007 Michael Raine, James Breen and the Electronic
-  Dictionary Research & Development Group
-- ウィクショナリー日本語版 (meanings)
-  ウィクショナリーの執筆者による。https://ja.wiktionary.org/
-  kaikki.org (Wiktextract) の抽出データを使い、最初の意味を短くしたもの。
-- IDiME (it)
+■ 共通の辞書と加工内容
+
+- JMdict 日本語・英語版 (JMdict_e.gz、EDRDG) — CC BY-SA 4.0。
+  読み・表記を抽出し、珍しい表記を除き、かな・英数字を正規化して変換候補を作成。英訳は、よく使う語から短い訳語を抜き出し、括弧書きや冠詞などを省略。iPhone の jmdict.mdict・translations.tsv、Android の words.mmap に使用。
+  配布元 https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html
+- IDiME (ssvp003) — CC BY-SA 4.0。
+  情報処理学会 情報入試委員会「情報科全教科書用語リスト 第2版」を IDiME が加工・追加。テナリフリックは読みと表記を抜き出し、読みを正規化して重複を除去。iPhone の it.mdict、Android の words.mmap に使用。
   https://github.com/ssvp003/IDiME
-  もとは、情報処理学会 情報入試委員会の用語リスト。
+  https://www.ipsj.or.jp/topics/20261022_wordlist-v2.html
+- e-Gov 法令検索 (デジタル庁) — 公共データ利用規約 第1.0版。
+  廃止されていない法律の題名と読みを抽出し、題名末尾の括弧書きや読みの空白を除去。iPhone の laws.mdict、Android の words.mmap に使用。
+  https://laws.e-gov.go.jp/
+  https://www.digital.go.jp/resources/open_data/public_data_license_v1.0
+- Unicode CLDR 47 — Unicode License v3 (unicode.txt)。
+  日本語の絵文字注釈を読み別に整理し、肌の色の派生などを除外。iPhone では国名の英訳・国旗も国コードで対応付ける。Android の words.mmap は絵文字候補を使用。
+  https://github.com/unicode-org/cldr/tree/release-47
+- emojibase-data 16.0.3 — MIT (emojibase.txt)。
+  日本語の絵文字データから絵文字・カテゴリ・順番を抽出。iPhone は版情報も残し、Android はカテゴリ別の索引に加工。
+  https://github.com/milesj/emojibase
+- Mozc の顔文字 — BSD-3-Clause (mozc.txt)。
+  emoticon.tsv の顔文字と検索語を取り出し、読み別の候補と一覧に再編。テナリフリック独自の候補も追加。
+  https://github.com/google/mozc/blob/83e3c2b/src/data/emoticon/emoticon.tsv
+- テナリフリック独自の語と部首名 — MIT。
+  独自の語は両 OS の変換辞書、部首名は iPhone の radicals.tsv に使用。語義「(笑)」「（笑）」も独自記述。
+  https://github.com/toaruR/nano-flick/tree/main/Dictionaries
 
-■ 公共データ利用規約 第1.0版 (https://www.digital.go.jp/resources/open_data/public_data_license_v1.0)
-- 法律名 (laws)
-  出典: e-Gov 法令検索 (デジタル庁) https://laws.e-gov.go.jp/
-  法律の題名と読みを抜き出し、加工して作成。
+■ iPhone 版で追加で使う辞書
 
-■ その他
-- SCOWL (english): scowl.txt
-- Mozc の顔文字 (kaomoji): mozc.txt (BSD-3-Clause)
-- Mozc の辞書から作った読みの補正 (corrections): mozc-dictionary.txt
-- emojibase-data 16.0.3 (emoji-groups): emojibase.txt (MIT)
-- Unicode CLDR 47 (emoji、countries): unicode.txt の Unicode License v3
+- KRADFILE と KANJIDIC2 (EDRDG) — CC BY-SA 4.0。
+  KRADFILE から漢字の部品を抽出し、KANJIDIC2 の出現頻度と画数で並べ替え。kanji-parts.tsv として同梱。
+  KRADFILE: Copyright 2001/2007 Michael Raine, James Breen and the Electronic Dictionary Research & Development Group.
+  https://www.edrdg.org/krad/kradinf.html
+  https://www.edrdg.org/kanjidic/kanjidic2_dtdh.html
+- ウィクショナリー日本語版の執筆者 — CC BY-SA 4.0。
+  kaikki.org の Wiktextract 抽出データから、日本語の語義を JMdict のよく使う語に絞って抜き出し、省略・整形・短縮したもの。meanings.tsv の表記別出典 URL は meanings-sources.tsv に掲載。各ページの履歴から執筆者を確認できる。独自語義は出典表で MIT と区別。
+  https://ja.wiktionary.org/
+  https://kaikki.org/jawiktionary/
+- SCOWL 2020.12.07 — 個別の許諾と著作権表示 (scowl.txt)。
+  英語・米語の指定レベルから英小文字 3〜20 字の語を取り出し、重複を除いて頻度レベルを付与。english.tsv として同梱。
+  http://wordlist.aspell.net/
+
+■ 変換モデル内の辞書と読みの補正
+
+両 OS は sizumita/mitsume-v1-nano のモデルと lexicon.dict を同梱。モデルの Apache-2.0 と、辞書の Mozc／IPAdic／単漢字辞書、SudachiDict／UniDic・NEologd、Unicode CLDR の各条件は同梱の apache-2.0.txt、mozc-dictionary.txt、mozc-single-kanji.txt、sudachidict.txt、unicode.txt を参照。このモデルと lexicon.dict の配布元は https://huggingface.co/sizumita/mitsume-v1-nano 。
+
+iPhone の reading-index.bin はモデルの Mozc 部分と追加変換辞書をもとに、頻出する読みの接頭辞や、濁点・半濁点・小さい字を正規化した索引を生成したもの。Android はモデルの読みから端末内で索引を構築し、追加候補を読み順に再編した words.mmap を利用する。words.mmap は Zlib 圧縮と読みの索引で構成し、暗号化していない。
+
+■ EDRDG の帰属とライセンス
+
+This application uses the Japanese and English components of the JMdict dictionary files. The iPhone edition also uses KRADFILE and KANJIDIC2. These files are the property of the Electronic Dictionary Research and Development Group and are used in conformance with the Group's licence.
+
+https://www.edrdg.org/edrdg/licence.html
+https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html
+https://creativecommons.org/licenses/by-sa/4.0/
+
+■ 加工辞書の再利用
+
+同梱した CC BY-SA 4.0 対象の加工データは、同じ CC BY-SA 4.0 で提供します。表記の整理・抽出・正規化・並べ替え・再パックは上記のとおりです。混在する他のデータには、各データの著作権表示と利用条件が引き続き適用されます。
+
+「この版の加工辞書を入手」または「加工辞書を入手」から、掲載版と同じファイルを、ログイン・購入・DRM のない ZIP で取得できます。アプリの配布条件や機能ロックは、別に配布する辞書データに対する各ライセンス上の再利用権を制限しません。ZIP には出典表、ライセンス文書、対象ファイルの SHA-256 を含めます。

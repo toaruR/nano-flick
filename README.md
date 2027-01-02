@@ -200,6 +200,8 @@ App Store 用は、[署名とアップロードの手順](docs/guides/app-store-
 
 モデル、辞書、使っているライブラリの条件は `App/Licenses/` にあり、アプリの中でも読める。
 
+配布版に同梱する加工辞書と語義ごとの出典表は、[辞書データのリリース](https://github.com/toaruR/nano-flick/releases/tag/dictionary-data-v1.0.0-34)に収録する。アプリとは独立して、辞書ごとの条件で再利用できる。
+
 - 変換エンジン・モデル: mitsume-engine、mitsume-v1-nano（Apache-2.0、`apache-2.0.txt`）
 - 計算ライブラリ: ggml（MIT）
 - モデルに付いている辞書: Mozc（BSD ほか）、SudachiDict（Apache-2.0。UniDic と NEologd を含む）、Unicode CLDR（Unicode License）
