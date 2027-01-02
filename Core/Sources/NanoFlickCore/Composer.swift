@@ -7,6 +7,8 @@ import Foundation
 public protocol TextTarget: AnyObject {
     /// カーソルより前の文。未確定を含む入力欄と、含まない入力欄がある (iOS 27 の標準の入力欄は含まない)。
     var textBefore: String { get }
+    /// カーソルより後ろの文。
+    var textAfter: String { get }
     /// 未確定も含めて、入力欄に文字がある。
     var hasText: Bool { get }
     /// 未確定の文字を置き換え、カーソルをその中の `caret` (UTF-16) に置く。
@@ -863,7 +865,7 @@ public final class Composer {
             checkTrail(isNotified: isNotified)
             return false
         }
-        if loose != nil { return dropIfMoved() }
+        if loose != nil { return dropIfMoved(isNotified: isNotified) }
         let before = target.textBefore, hasText = target.hasText
         let place = place(of: before)
         // 打ってすぐ送信されても気づけるように、あったかどうかは待たずに覚える
@@ -951,13 +953,34 @@ public final class Composer {
         }
     }
 
+    /// 印を外したあと、この時間のうちに欄が空になったら、送信と重なったとみなす。
+    private static let undoTime: TimeInterval = 0.1
+    /// 戻った文字を消すまで待つ時間。欄を移ったときや、アプリが別の文を入れたときは、この間に文脈が届く。
+    private static let undoDelay: TimeInterval = 0.28
+
     private func removePad() {
         if hasPad { target.deleteBackward() }
         hasPad = false
     }
 
     /// 置いた文字からカーソルが動いていたら、そのまま確定したとみなす。
-    private func dropIfMoved() -> Bool {
+    private func dropIfMoved(isNotified: Bool = false) -> Bool {
+        // 印を外す書き込みと、送信で欄が空になるのが重なると、送った文字が欄に戻る。
+        // 直後に前後とも空になったと知らせが来たら、戻った分を消す。別の場所をたたいたときは前後に文が残るので、消さない。
+        // 文のある別の欄へ移ったときも、初めは空だと知らせが来る。すぐ消すとその欄の文を消すので、待って確かめ直す。
+        // 戻った文字は、待っても文脈に現れない。
+        if isNotified, now() - lastEdit < Self.undoTime, target.textBefore.isEmpty, target.textAfter.isEmpty {
+            let count = (loose?.count ?? 0) + (hasPad ? 1 : 0)
+            hasPad = false
+            abandon()
+            let id = requestId, edit = lastEdit
+            after(Self.undoDelay) { [weak self] in
+                guard let self, requestId == id, lastEdit == edit, !isComposing,
+                      target.textBefore.isEmpty, target.textAfter.isEmpty else { return }
+                for _ in 0..<count { target.deleteBackward() }
+            }
+            return true
+        }
         if isCleaning {
             // 空白の分だけ文脈が変わるので、空になったかどうかだけを見る
             guard !target.hasText else { return false }

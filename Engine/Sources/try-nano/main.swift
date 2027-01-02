@@ -11,6 +11,7 @@ import NanoFlickCore
 final class Field: TextTarget {
     var text = "", marked = ""
     var textBefore: String { text + marked }
+    var textAfter: String { "" }
     var hasText: Bool { !textBefore.isEmpty }
     func setMarked(_ text: String, caret: Int) { marked = text }
     func moveCaret(by offset: Int) {}

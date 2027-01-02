@@ -21,6 +21,7 @@ final class FakeField: TextTarget {
         let all = hidesMarked ? text : text + String(decoding: marked.utf16.prefix(caret), as: UTF16.self)
         return hidesOtherLines ? String(all.split(separator: "\n", omittingEmptySubsequences: false).last!) : all
     }
+    var textAfter: String { after }
     var hasText: Bool { !reportsEmpty && !(text + marked + after).isEmpty }
     /// 遅れている間にたまった未確定。最初のものは、遅れ始めたときに届いていなかった分。
     private var late: [String]?
@@ -1251,6 +1252,68 @@ final class ComposerTests {
         #expect(field.text == "日本 " && field.marked == "")
         runNext()
         #expect(field.text == "日本" && composer.isComposing)
+    }
+
+    /// 送信で欄が空になるのと同時に印を外すと、iOS は送った文字を欄に戻す。空になったと知らせが来たら、戻った分を消す。
+    @Test(arguments: [0, 1]) func textReturnedBySendingDuringTheReleaseIsErased(steps: Int) {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        composer.releaseMark()
+        for _ in 0..<steps { runNext() }
+        field.reportsEmpty = true
+        clock += 0.03
+        composer.dropIfLost(isNotified: true)
+        #expect(!composer.isComposing)
+        while !waiting.isEmpty { runNext() }
+        #expect(field.text == "")
+    }
+
+    /// 文のある別の欄へ移ったときも、初めは空だと知らせが来る。あとから文が見えたら、何も消さない。
+    @Test(arguments: [0, 1]) func textOfAnotherFieldIsKeptAfterTheRelease(steps: Int) {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        composer.releaseMark()
+        for _ in 0..<steps { runNext() }
+        field.reportsEmpty = true
+        clock += 0.03
+        composer.dropIfLost(isNotified: true)
+        field.text = "大事な文章"
+        field.reportsEmpty = false
+        while !waiting.isEmpty { runNext() }
+        #expect(field.text == "大事な文章")
+    }
+
+    /// 送信のあとすぐ次を打ったら、打った文字を消さない。
+    @Test func typingRightAfterSendingIsKept() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        composer.releaseMark()
+        runNext()
+        field.text = ""
+        clock += 0.03
+        composer.dropIfLost(isNotified: true)
+        clock += 0.1
+        type("あ", composer)
+        composer.enter()
+        let text = field.text
+        field.reportsEmpty = true
+        while !waiting.isEmpty { runNext() }
+        #expect(!text.isEmpty && field.text == text)
+    }
+
+    /// 印を外した直後に文の先頭をたたいても、文字は消えない。
+    @Test func tapAtTheStartRightAfterTheReleaseKeepsTheText() {
+        let composer = makeComposer()
+        type("にほん", composer)
+        clock += 1
+        composer.releaseMark()
+        runNext()
+        field.tap(0)
+        composer.dropIfLost(isNotified: true)
+        #expect(field.text + field.after == "日本")
     }
 
     /// 印を外す書き込みや空白を消す書き込みの直後に書くと、iOS が消した文字を戻すことがある。間を空け、打った順に行う。
