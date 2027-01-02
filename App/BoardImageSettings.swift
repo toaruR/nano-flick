@@ -106,7 +106,7 @@ struct BoardImageSection: View {
             PhotosPicker(selection: $picked, matching: .images) { Text(title) }
             .disabled(settings.isSaving || isLocked)
             if isLocked {
-                Text("画像の追加と変更はロック中です。上の「盤面の調整」で確認できます。").font(.footnote).foregroundStyle(.secondary)
+                Text("画像の追加・変更と、キーの濃さの変更はロック中です。上の「盤面の調整」で確認できます。").font(.footnote).foregroundStyle(.secondary)
             }
             if settings.isSaving { ProgressView() }
             if settings.style != nil {

@@ -166,7 +166,7 @@ struct StoreSection: View {
 
     private var terms: String {
         let price = store.full.map { "\($0.displayPrice) の買い切り" } ?? "買い切り"
-        return "無料体験は \(Entitlement.trialDays) 日間です。終わると、盤面の変形と、背景画像の追加・変更ができなくなります。続けて使うには\(price)を購入します。自動で課金されることはありません。入力、変換、学習、作った盤面と画像の表示は、購入しなくても使えます。"
+        return "無料体験は \(Entitlement.trialDays) 日間です。終わると、盤面の変形、背景画像の追加・変更、キーの濃さの変更ができなくなります。続けて使うには\(price)を購入します。自動で課金されることはありません。入力、変換、学習、作った盤面と画像の表示は、購入しなくても使えます。"
     }
 
     private func buy(_ product: Product) { Task { await store.buy(product, with: purchase) } }
